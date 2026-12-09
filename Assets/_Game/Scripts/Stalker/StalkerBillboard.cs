@@ -112,6 +112,9 @@ namespace DontSayHello
             float inst = Time.deltaTime > 0f ? delta.magnitude / Time.deltaTime : 0f;
             Speed = Mathf.Lerp(Speed, inst, 1f - Mathf.Exp(-10f * Time.deltaTime));
 
+            // a scripted frame (the death stab) overrides the walk cycle
+            if (Override != null) { mat.SetTexture(ID_MainTex, Override); FaceCamera(); return; }
+
             // Pick frame set
             var pose = Speed < walkThreshold ? StalkerSprites.Pose.Idle : Speed < runThreshold ? StalkerSprites.Pose.Walk : StalkerSprites.Pose.Run;
             if (pose != CurrentPose) { CurrentPose = pose; animTime = 0f; }
@@ -125,6 +128,14 @@ namespace DontSayHello
             }
             if (set.Length > 0) mat.SetTexture(ID_MainTex, set[(int)(animTime * fps) % set.Length]);
 
+            FaceCamera();
+        }
+
+        /// Show this frame instead of idle/walk/run (null = back to normal).
+        public Texture2D Override;
+
+        void FaceCamera()
+        {
             // Y-axis billboard: always show the camera the same (back) view
             var cam = Camera.main;
             if (cam != null)

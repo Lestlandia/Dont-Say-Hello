@@ -3,57 +3,54 @@ using UnityEngine.InputSystem;
 
 namespace DontSayHello
 {
-    public enum SmokePhase { None, TakeOut, Lighter, Grab, Drag, Exhale, Throw }
+    public enum SmokePhase { None, Lighting, Smoking }
 
-    /// Press F to smoke (~11 s): take one out of the pack, into the mouth, light it, a few drags, flick the butt away.
-    /// Raises sanity a lot over the action and uses one cigarette. You can still walk and sprint
-    /// (PlayerController.smokingSlowsYou). Lowers the phone and blocks it while smoking.
-    /// Put on the player next to Sanity.
+    /// Press F to smoke one cigarette (~11 s): it appears lit in your mouth, burns down while you take a few drags,
+    /// and simply disappears when it's done. No hands. Raises sanity over the whole time and uses one cigarette.
+    /// You can still walk, sprint and use the phone (PlayerController.smokingSlowsYou is off by default).
+    /// The cigarette itself is drawn by ViewmodelSprite on the camera. Put on the player next to Sanity.
     [RequireComponent(typeof(Sanity))]
     [DisallowMultipleComponent]
     public class Smoking : MonoBehaviour
     {
         [Tooltip("Cigarettes at scene start.")]
         public int cigarettes = 3;
-        [Tooltip("Most cigarettes the player can carry.")]
-        public int maxCigarettes = 10;
+        [Tooltip("Most cigarettes the player can carry (at least a full 20-pack from a machine plus the 3 you start with).")]
+        public int maxCigarettes = 40;
         [Tooltip("Total sanity gained over one cigarette.")]
         public float sanityGain = 60f;
-        [Tooltip("Key that starts smoking.")]
-        public Key smokeKey = Key.F;
 
-        [Header("Timeline (seconds)")]
-        [Tooltip("Pack up, pull one out, put it in the mouth.")]
-        public float takeOutTime = 1.8f;
-        [Tooltip("Flicking the lighter.")]
-        public float lighterTime = 1.6f;
-        [Tooltip("Taking the cigarette out of the mouth.")]
-        public float grabTime = 0.6f;
-        [Tooltip("One drag (ember glows).")]
-        public float dragTime = 1.6f;
-        [Tooltip("One exhale.")]
-        public float exhaleTime = 1.6f;
-        [Tooltip("Drag + exhale repeats this many times.")]
-        [Min(1)] public int drags = 2;
-        [Tooltip("Flicking the butt away.")]
-        public float throwTime = 1.0f;
+        [Header("Timing (seconds)")]
+        [Tooltip("Lighting it (lighter click, flame at the tip, ember catches).")]
+        public float lightTime = 1.2f;
+        [Tooltip("Burning down after it's lit.")]
+        public float smokeTime = 10f;
+        [Tooltip("A drag (ember glows brighter) every this many seconds, followed by an exhale.")]
+        public float dragInterval = 3.4f;
+        [Tooltip("How long one drag lasts.")]
+        public float dragTime = 1.1f;
 
         public bool IsSmoking => Phase != SmokePhase.None;
         public SmokePhase Phase { get; private set; }
-        public float Progress01 => totalTime > 0f ? Mathf.Clamp01(elapsed / totalTime) : 0f;
-        /// 0..1 within the current phase (used by the viewmodel).
+        public float Progress01 => TotalTime > 0f ? Mathf.Clamp01(elapsed / TotalTime) : 0f;
+        /// 0..1 within the current phase.
         public float PhaseT { get; private set; }
+        /// 0..1 how strongly the ember glows right now (drags).
+        public float DragGlow { get; private set; }
+        /// 1 = full cigarette, 0 = burnt down to the filter.
+        public float Remaining => Phase == SmokePhase.Smoking ? 1f - PhaseT : 1f;
+        /// Fires right after each drag (the viewmodel puffs smoke).
+        public event System.Action Exhaled;
+        public float TotalTime => lightTime + smokeTime;
 
         Sanity sanity;
         float elapsed;
-        float totalTime;
+        int dragsDone;
 
-        void Awake() => sanity = GetComponent<Sanity>();
-
-        bool Seg(ref float e, float len, SmokePhase phase)
+        void Awake()
         {
-            if (e < len) { Phase = phase; PhaseT = e / Mathf.Max(len, 0.01f); return true; }
-            e -= len; return false;
+            sanity = GetComponent<Sanity>();
+            maxCigarettes = Mathf.Max(maxCigarettes, 23); // older scenes saved 10, which would eat most of a machine pack
         }
 
         public void AddCigarettes(int n) => cigarettes = Mathf.Clamp(cigarettes + n, 0, maxCigarettes);
@@ -62,43 +59,36 @@ namespace DontSayHello
         {
             if (IsSmoking || cigarettes <= 0) return false;
             cigarettes--;
-            elapsed = 0f;
-            totalTime = takeOutTime + lighterTime + grabTime + (dragTime + exhaleTime) * drags + throwTime;
-            Phase = SmokePhase.TakeOut;
-            var phone = FindAnyObjectByType<PhoneViewmodel>();
-            if (phone != null) phone.Lower();
+            GameStats.cigarettes++;
+            elapsed = 0f; dragsDone = 0; DragGlow = 0f;
+            Phase = SmokePhase.Lighting; PhaseT = 0f;
             return true;
         }
 
         void Update()
         {
             var kb = DevConsole.IsOpen ? null : Keyboard.current;
-            var pad = DevConsole.IsOpen ? null : Gamepad.current;
-            bool pressed = (kb != null && kb[smokeKey].wasPressedThisFrame) || (pad != null && pad.buttonNorth.wasPressedThisFrame);
+            var pad = DevConsole.IsOpen || PauseMenu.Paused ? null : Gamepad.current;
+            bool pressed = (kb != null && Controls.Pressed(Controls.Act.Smoke)) || (pad != null && pad.buttonNorth.wasPressedThisFrame);
             if (pressed && !IsSmoking && !TryStart() && cigarettes <= 0)
                 HUD.ShowMessage("No cigarettes left.", 1.5f);
 
             if (!IsSmoking) return;
 
             elapsed += Time.deltaTime;
-            if (sanity != null) sanity.Add(sanityGain / totalTime * Time.deltaTime);
+            if (sanity != null) sanity.Add(sanityGain / TotalTime * Time.deltaTime);
 
-            if (elapsed >= totalTime) { Phase = SmokePhase.None; PhaseT = 0f; return; }
+            if (elapsed >= TotalTime) { Phase = SmokePhase.None; PhaseT = 0f; DragGlow = 0f; return; }   // gone
+            if (elapsed < lightTime) { Phase = SmokePhase.Lighting; PhaseT = elapsed / Mathf.Max(lightTime, 0.01f); return; }
 
-            float e = elapsed;
-            if (Seg(ref e, takeOutTime, SmokePhase.TakeOut)) return;
-            if (Seg(ref e, lighterTime, SmokePhase.Lighter)) return;
-            if (Seg(ref e, grabTime, SmokePhase.Grab)) return;
-            float loop = (dragTime + exhaleTime) * drags;
-            if (e < loop)
-            {
-                float t = e % (dragTime + exhaleTime);
-                if (t < dragTime) { Phase = SmokePhase.Drag; PhaseT = t / dragTime; }
-                else { Phase = SmokePhase.Exhale; PhaseT = (t - dragTime) / exhaleTime; }
-                return;
-            }
-            e -= loop;
-            Phase = SmokePhase.Throw; PhaseT = Mathf.Clamp01(e / Mathf.Max(throwTime, 0.01f));
+            Phase = SmokePhase.Smoking;
+            float s = elapsed - lightTime;
+            PhaseT = s / Mathf.Max(smokeTime, 0.01f);
+            // drags: first one right after lighting, then every dragInterval
+            float inCycle = s % Mathf.Max(dragInterval, 0.1f);
+            int cycle = Mathf.FloorToInt(s / Mathf.Max(dragInterval, 0.1f));
+            DragGlow = inCycle < dragTime ? Mathf.Sin(inCycle / dragTime * Mathf.PI) : 0f;
+            if (inCycle >= dragTime && cycle >= dragsDone && s + 0.3f < smokeTime) { dragsDone = cycle + 1; Exhaled?.Invoke(); }
         }
     }
 }

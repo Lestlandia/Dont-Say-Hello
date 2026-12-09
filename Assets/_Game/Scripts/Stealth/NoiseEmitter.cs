@@ -62,18 +62,24 @@ namespace DontSayHello
 #if UNITY_EDITOR
             AutoFill();
 #endif
+            if (GameAssets.Empty(footstepClips) && GameAssets.Get() != null && !GameAssets.Empty(GameAssets.Get().footsteps))
+                footstepClips = GameAssets.Get().footsteps;   // builds
+            AudioPrewarm.Load(footstepClips);   // decode now, not on the first step (running cycles through all of them)
             source = gameObject.AddComponent<AudioSource>();
             source.playOnAwake = false;
             source.spatialBlend = 0f;
             stepClip = MakeStepClip();
         }
 
+        void OnDisable() { if (source != null) source.Stop(); }
+
         public static void Emit(Vector3 position, float loudness) => OnNoise?.Invoke(position, loudness);
 
         void Update()
         {
             LastNoise = Mathf.MoveTowards(LastNoise, 0f, 8f * Time.deltaTime);
-            if (player == null || player.Mode == MoveMode.Idle) return;
+            // no steps when standing, or when the controller is switched off (cutscenes: its speed would stay frozen)
+            if (player == null || !player.enabled || player.Mode == MoveMode.Idle || player.CurrentSpeed < 0.2f) return;
             if (cc != null && !cc.isGrounded) return;   // no steps in the air
 
             distance += player.CurrentSpeed * Time.deltaTime;

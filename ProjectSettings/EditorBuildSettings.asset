@@ -6,14 +6,35 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
+    path: Assets/_Game/Scenes/MainMenu.unity
+    guid: 3250a86ce659056148b3e2ace8c9491b
+  - enabled: 1
+    path: Assets/_Game/Scenes/City_Seeded.unity
+    guid: 312da0795d79e8eeebe0ac8ec8dcdd77
+  - enabled: 1
+    path: Assets/_Game/Scenes/AITestScene.unity
+    guid: f63e7737398ee6cfcb3856631ab48793
+  - enabled: 0
     path: Assets/Scenes/SampleScene.unity
     guid: 99c9720ab356a0642a771bea13969a05
   - enabled: 1
     path: Assets/_Game/Scenes/TestScene.unity
     guid: 8c34fb5b0ec41e4b4acf4946f2d6d142
   - enabled: 1
-    path: Assets/_Game/Scenes/AITestScene.unity
-    guid: f63e7737398ee6cfcb3856631ab48793
+    path: Assets/_Game/Scenes/City_Wafeld.unity
+    guid: 6186f45a04a179acc87a212010a019e4
+  - enabled: 1
+    path: Assets/_Game/Scenes/City_Thelgiklif.unity
+    guid: 696355a764866a95cb3ac04bc70baafa
+  - enabled: 1
+    path: Assets/_Game/Scenes/City_Frahyrst.unity
+    guid: cc3b9b15194912eb9813cffa1c19640d
+  - enabled: 1
+    path: Assets/_Game/Scenes/City_Lurtzog.unity
+    guid: f924265dc87e5d025b8144fe8032ca90
+  - enabled: 1
+    path: Assets/_Game/Scenes/City_Dileah.unity
+    guid: ce6791482e21021819a3f20de0fa202e
   m_configObjects:
     com.unity.dt.app-ui: {fileID: 11400000, guid: 1b1c20d82303e4b5781c3ef50ac1449f, type: 2}
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}

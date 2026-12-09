@@ -1,0 +1,106 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 37088700c9a26d2789d74b927d3aebd1, type: 3}
+  m_Name: Dileah_profile
+  m_EditorClassIdentifier: Assembly-CSharp-Editor::DontSayHello.EditorTools.CityImportProfile
+  source: {fileID: 2800000, guid: 0b22ae1829aa67ec0a378265f57fa96d, type: 3}
+  palette:
+  - color:
+      serializedVersion: 2
+      rgba: 4281571635
+    cls: 0
+    count: 1261066
+  - color:
+      serializedVersion: 2
+      rgba: 4284914073
+    cls: 1
+    count: 72112
+  - color:
+      serializedVersion: 2
+      rgba: 4284887859
+    cls: 2
+    count: 92440
+  - color:
+      serializedVersion: 2
+      rgba: 4278190080
+    cls: 5
+    count: 0
+  - color:
+      serializedVersion: 2
+      rgba: 4292796126
+    cls: 5
+    count: 0
+  - color:
+      serializedVersion: 2
+      rgba: 4281545523
+    cls: 4
+    count: 14382
+  - color:
+      serializedVersion: 2
+      rgba: 4294941081
+    cls: 3
+    count: 0
+  - color:
+      serializedVersion: 2
+      rgba: 4288217088
+    cls: 3
+    count: 0
+  tolerance: 60
+  metresPerPixel: 0
+  targetBlockSize: 70
+  minStreetWidth: 8
+  streetWidth: 11
+  style: 0
+  sidewalkWidth: 2.5
+  buildingDepth: 12
+  buildingWidth: 18
+  floorsMin: 4
+  floorsMax: 6
+  storeyHeight: 3.6
+  alleyChance: 0.45
+  alleyWidth: 3.2
+  cornerPointChance: 0.3
+  doorwaysPerBlock: 1
+  lampSpacing: 28
+  cropMargin: 30
+  wallHeight: 7
+  wallThickness: 2.4
+  towerHeight: 10
+  waterDepth: 1.4
+  modernVienna: 1
+  shopChance: 0.6
+  highRiseChance: 0.05
+  highRiseClustering: 0.7
+  highRiseFloorsMin: 10
+  highRiseFloorsMax: 25
+  gemeindebauChance: 0.1
+  viaductHeight: 7
+  viaductWidth: 10
+  archSpacing: 9
+  openArchChance: 0.35
+  riverDepth: 0.6
+  rampSpacing: 140
+  carDensity: 0.18
+  vegetationDensity: 1
+  kiosks: 17
+  maxStreetSigns: 120
+  advertisingColumnChance: 0.25
+  machinesMin: 1
+  machinesMax: 2
+  noMachineChance: 0
+  machineSpacing: 400
+  startPixel: {x: 474.57904, y: 838.1452}
+  destinationPixel: {x: 658.3406, y: 334.56738}
+  firstEncounterPixel: {x: -1, y: -1}
+  encounterRouteMin: 0.3
+  encounterRouteMax: 0.45
+  seed: 1

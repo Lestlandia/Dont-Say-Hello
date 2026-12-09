@@ -29,6 +29,18 @@ namespace DontSayHello
 
         class Ticker : MonoBehaviour
         {
+            GUIStyle style;
+            /// Options > Display > Show FPS: a small counter in the top right corner (clear of the HUD bars and the phone).
+            void OnGUI()
+            {
+                if (!DisplaySettings.ShowFps || Event.current.type != EventType.Repaint) return;
+                int size = Mathf.RoundToInt(14 * MenuGUI.U);
+                if (style == null || style.fontSize != size)
+                    style = new GUIStyle { font = GameAssets.GameFont, fontSize = size, alignment = TextAnchor.UpperRight, normal = { textColor = new Color(0.8f, 0.8f, 0.8f) } };
+                GUI.depth = -1000;
+                GUI.Label(new Rect(0, 8, Screen.width - 10, 30), $"{Fps:0} FPS", style);
+            }
+
             void Update()
             {
                 float dt = Time.unscaledDeltaTime * 1000f;

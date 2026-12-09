@@ -26,6 +26,12 @@ namespace DontSayHello
         public void EnterZone(SanityZone z) => zones.Add(z);
         public void ExitZone(SanityZone z) => zones.Remove(z);
 
+        /// The lamp light pool the player is standing in, or null.
+        public LightZone CurrentLight
+        {
+            get { foreach (var z in zones) if (z is LightZone l && l != null && l.isActiveAndEnabled) return l; return null; }
+        }
+
         public void Add(float amount) => Value = Mathf.Clamp(Value + amount, 0f, MaxValue);
 
         void Update()

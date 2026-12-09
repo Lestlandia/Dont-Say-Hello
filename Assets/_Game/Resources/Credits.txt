@@ -1,0 +1,15 @@
+A game by Alexander
+
+MUSIC
+"Controlled Chaos", "Controlled Chaos - no percussion", "Aftermath"
+Kevin MacLeod (incompetech.com)
+Licensed under Creative Commons: By Attribution 4.0 License
+http://creativecommons.org/licenses/by/4.0/
+The stingers are edited excerpts of these tracks.
+
+FONT
+mousetrap by jeti
+Licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+https://fontenddev.com/fonts/mousetrap/
+
+Made with Unity

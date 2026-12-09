@@ -37,13 +37,31 @@ namespace DontSayHello
 
         void OnValidate() { if (isActiveAndEnabled) Apply(); }
 
-        void OnFontRebuilt(Font f) { if (tm != null && f == tm.font && mat != null) mat.mainTexture = f.material.mainTexture; }
+        /// Set the text from code (AddComponent already ran OnEnable with the default text).
+        public void Set(string newText, float newLineHeight)
+        {
+            text = newText; lineHeight = newLineHeight;
+            if (isActiveAndEnabled) Apply();
+        }
+
+        // a rebuilt atlas moves the glyphs: take the new texture and regenerate the text next frame (letters went missing)
+        bool regen;
+        void OnFontRebuilt(Font f) { if (tm != null && f == tm.font) { if (mat != null) mat.mainTexture = f.material.mainTexture; regen = true; } }
+        void LateUpdate()
+        {
+            if (!regen || tm == null) return;
+            regen = false;
+            tm.font.RequestCharactersInTexture(text, tm.fontSize);
+            tm.text = ""; tm.text = text;
+            if (mat != null) mat.mainTexture = tm.font.material.mainTexture;
+        }
 
         void Apply()
         {
             if (tm == null) return;
-            var f = font != null ? font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            var f = GameAssets.Resolve(font);
             tm.font = f;
+            f.RequestCharactersInTexture(text, 48);
             tm.text = text;
             tm.fontSize = 48;
             tm.characterSize = lineHeight * 10f / tm.fontSize; // TextMesh line ≈ fontSize * characterSize / 10 units

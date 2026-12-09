@@ -327,6 +327,7 @@ namespace DontSayHello.EditorTools
             camGO.AddComponent<AudioListener>();
             camGO.AddComponent<PS1Camera>();
             camGO.AddComponent<SanityGlitch>();
+            camGO.AddComponent<JumpscareFX>();
             camGO.AddComponent<ViewmodelSprite>();
             camGO.AddComponent<PhoneMap>();
             camGO.AddComponent<PhoneViewmodel>();

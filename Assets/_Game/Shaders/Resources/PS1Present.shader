@@ -19,6 +19,12 @@ Shader "DontSayHello/PS1 Present"
         _GlitchStatic ("Glitch: Static", Range(0,2)) = 0
         _GlitchVignette ("Glitch: Vignette", Range(0,2)) = 0.5
         _Levels ("Levels (black, white, gamma)", Vector) = (0, 1, 1, 0)
+        _Jump ("Jumpscare (0-1)", Range(0,1)) = 0
+        _JumpRed ("Jumpscare: Red", Range(0,1)) = 1
+        _JumpBlocks ("Jumpscare: Blocks", Range(0,2)) = 1
+        _JumpShake ("Jumpscare: Shake", Range(0,2)) = 1
+        _JumpGlitch ("Jumpscare: Glitch", Range(0,2)) = 1
+        _JumpScan ("Jumpscare: Scanlines", Range(0,1)) = 0.5
     }
     SubShader
     {
@@ -36,6 +42,7 @@ Shader "DontSayHello/PS1 Present"
             float _Glitch, _ColorDepth, _Dither, _Vignette, _Monochrome;
             float _GlitchTear, _GlitchSplit, _GlitchDrain, _GlitchGrain, _GlitchStatic, _GlitchVignette;
             float4 _Levels;
+            float _Jump, _JumpRed, _JumpBlocks, _JumpShake, _JumpGlitch, _JumpScan;
             float4 _Res;
 
             struct appdata { float4 vertex : POSITION; float2 uv : TEXCOORD0; };
@@ -64,9 +71,24 @@ Shader "DontSayHello/PS1 Present"
                     {
                         float sy = dot(saturate(sc), float3(0.2126, 0.7152, 0.0722));
                         sy = saturate((sy - _Levels.x) / max(_Levels.y - _Levels.x, 1e-3));
-                        sc = pow(sy, max(_Levels.z, 0.01)).xxx;
+                        bool red = clean.r > 0.25 && clean.r > 3.0 * max(clean.g, clean.b);   // the blood on his knife (only his sprite has colour)
+                        sc = red ? float3(clean.r, clean.r * 0.06, clean.r * 0.06) : pow(sy, max(_Levels.z, 0.01)).xxx;
                     }
                     return fixed4(saturate(sc), 1);
+                }
+
+                // Jumpscare (driven by JumpscareFX): shake, blocks jumping sideways, big tears. Updates at 24 fps for a stuttery feel.
+                float j = saturate(_Jump);
+                if (j > 0.001)
+                {
+                    float tj = floor(t * 24.0);
+                    uv += (float2(hash(float2(tj, 1.3)), hash(float2(tj, 7.1))) - 0.5) * 0.035 * j * _JumpShake;
+                    float2 blk = floor(uv * _Res.xy / float2(24.0, 10.0));
+                    if (hash(blk + tj * 0.37) > 1.0 - 0.4 * j * saturate(_JumpBlocks))
+                        uv.x += (hash(blk.yx + tj) - 0.5) * 0.3 * j * _JumpBlocks;
+                    float row2 = floor(uv.y * _Res.y / 2.0);
+                    uv.x += step(1.0 - 0.35 * j * saturate(_JumpGlitch), hash(float2(row2, tj * 1.7))) * (hash(float2(tj, row2)) - 0.5) * 0.18 * j * _JumpGlitch;
+                    g = max(g, saturate(0.45 * j * _JumpGlitch)); // some sanity-glitch grain/split too, but keep the image readable
                 }
 
                 // Row jitter: random horizontal tears that get more frequent with glitch
@@ -84,6 +106,19 @@ Shader "DontSayHello/PS1 Present"
                 col.g = tex2D(_MainTex, uv).g;
                 fixed4 sb = tex2D(_MainTex, uv - float2(split, 0));
                 col.b = sb.a < 0.5 ? tex2D(_MainTex, uv).b : sb.b;
+
+                // Jumpscare ghost image (never a torn copy of him)
+                if (j > 0.001)
+                {
+                    fixed4 gh = tex2D(_MainTex, uv + float2(0.025, 0.004) * j * _JumpGlitch);
+                    if (gh.a > 0.5) col = lerp(col, max(col, gh.rgb), 0.5 * j);
+                }
+
+                // Blood keeps its colour in the grey world: its materials write alpha 0.6 (PS1 Lit _MaskAlpha) into the
+                // render texture; everything else writes 1 (the stalker 0). Only those pixels skip the monochrome pass.
+                float bloodR = col.r;
+                float ma = tex2D(_MainTex, uv).a;
+                float blood = step(0.52, ma) * step(ma, 0.7);   // only materials marked with _MaskAlpha 0.6 (the blood)
 
                 // Colour drain
                 float lum = dot(col, float3(0.299, 0.587, 0.114));
@@ -115,6 +150,24 @@ Shader "DontSayHello/PS1 Present"
                     y = saturate((y - _Levels.x) / max(_Levels.y - _Levels.x, 1e-3));
                     y = pow(y, max(_Levels.z, 0.01));
                     col = y.xxx;
+                    if (blood > 0.5)
+                    {
+                        float br = saturate((bloodR * 1.15 - _Levels.x) / max(_Levels.y - _Levels.x, 1e-3));
+                        br = pow(br, max(_Levels.z, 0.01) * 0.8);
+                        // coarse PS1 steps with a visible ordered dither, so the blood reads as pixels like everything else
+                        int bb = (int)fmod(px.x, 4.0) + (int)fmod(px.y, 4.0) * 4;
+                        br = floor(br * 10.0 + bayer[bb] / 16.0) / 10.0;
+                        col = float3(br, br * 0.07, br * 0.06);
+                    }
+                }
+
+                // Jumpscare: scanlines, and the brights go red (black stays black -> red -> light red)
+                if (j > 0.001)
+                {
+                    col *= 1.0 - _JumpScan * j * 0.6 * step(0.5, frac(px.y * 0.5));
+                    float ry = dot(saturate(col), float3(0.2126, 0.7152, 0.0722));
+                    float3 redCol = float3(saturate(ry * 1.6), ry * ry * 0.55, ry * ry * 0.5);
+                    col = lerp(col, redCol, saturate(j * _JumpRed));
                 }
 
                 // PS1 colour quantisation with ordered dither

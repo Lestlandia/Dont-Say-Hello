@@ -1,0 +1,40 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f8f520eaed3caffcc87919f6b331cb2c, type: 3}
+  m_Name: GameAssets
+  m_EditorClassIdentifier: Assembly-CSharp::DontSayHello.GameAssets
+  preChase:
+  - {fileID: 8300000, guid: 1ba592cb53eac67689d3e7606d45eb5e, type: 3}
+  chase:
+  - {fileID: 8300000, guid: 54b8ffcac1b6ed65f945cff922d1f447, type: 3}
+  postChase:
+  - {fileID: 8300000, guid: 02ef00a02545389a180a1bed78c77e6a, type: 3}
+  stingers:
+  - {fileID: 8300000, guid: 4d7e8f611efc18950824470dd2272a6c, type: 3}
+  - {fileID: 8300000, guid: a6be5b71ab0dc104bb8fc023d47dae7e, type: 3}
+  - {fileID: 8300000, guid: 16e9cbf5c2c0389f78efb1ca6740afd1, type: 3}
+  footsteps:
+  - {fileID: 8300000, guid: 53c6f7444ca531745aa206be3ad9e076, type: 3}
+  - {fileID: 8300000, guid: 3bb4fa8d81fe7b5098cdc6fe247ac9cf, type: 3}
+  - {fileID: 8300000, guid: 1b99cce5f5279b4e59278bd679e67047, type: 3}
+  - {fileID: 8300000, guid: 7b07c3e45a8d8316d8028bfcb3c94808, type: 3}
+  - {fileID: 8300000, guid: 45df09d23b5faca8fa018748fd129b02, type: 3}
+  - {fileID: 8300000, guid: 1c2096a825913d75fa28e63148ee03af, type: 3}
+  - {fileID: 8300000, guid: 9048d8833c31b57fdbe85409f761c7de, type: 3}
+  - {fileID: 8300000, guid: 51a6589bde3bf669bb3f7ea26b7d5272, type: 3}
+  - {fileID: 8300000, guid: 584c265bf19f97e5085a01b433351824, type: 3}
+  - {fileID: 8300000, guid: a01f461e83d5440759ac6bebb3e06e6f, type: 3}
+  - {fileID: 8300000, guid: c4d5cc030fb63326183edda677fac8ca, type: 3}
+  officeDoor: {fileID: 8300000, guid: 41924335cbc6f492c97845636d758f6f, type: 3}
+  blindsClose: {fileID: 8300000, guid: e877bf3908e4570d3a2f590bafa6b3b1, type: 3}
+  snowMaterial: {fileID: 2100000, guid: d44dca2ee2a3250f4a8c617aa0ad69c1, type: 2}
+  font: {fileID: 12800000, guid: 1252628d0c01876be8f366ec169c3361, type: 3}

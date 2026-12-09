@@ -5,7 +5,7 @@ namespace DontSayHello
 {
     public enum MoveMode { Idle, Creep, Walk, Sprint }
 
-    /// First-person movement: walk (WASD), sprint (Shift), creep (C / Ctrl), mouse look.
+    /// First-person movement: walk, sprint, creep (keys from Controls, rebindable in Options), mouse look.
     /// Put on the player root next to a CharacterController; the Camera goes on a child object.
     /// Optional siblings it reads: Stamina (sprint limit), Smoking (slows you while smoking).
     [RequireComponent(typeof(CharacterController))]
@@ -96,6 +96,7 @@ namespace DontSayHello
             cc = GetComponent<CharacterController>();
             stamina = GetComponent<Stamina>();
             smoking = GetComponent<Smoking>();
+            AudioPrewarm.Load(chaseBreathing);   // first chase shouldn't stall on loading the breath loop
             camHeight = standHeight;
             Instance = this;
             if (cameraPivot == null)
@@ -118,6 +119,17 @@ namespace DontSayHello
 
         void OnEnable() => LockCursor(true);
 
+        // alt-tab: the first mouse deltas after focus returns can be huge (cursor warp) -> ignore a few frames
+        int ignoreLookFrames;
+        bool wasLockedBeforeFocusLoss;
+        void OnApplicationFocus(bool focus)
+        {
+            if (!focus) { wasLockedBeforeFocusLoss = Cursor.lockState == CursorLockMode.Locked; return; }
+            ignoreLookFrames = 3;
+            if (wasLockedBeforeFocusLoss && !DevConsole.BlocksInput && !PauseMenu.Paused) LockCursor(true);
+        }
+        void OnApplicationPause(bool paused) { if (!paused) ignoreLookFrames = 3; }
+
         public static void LockCursor(bool locked)
         {
             Cursor.lockState = locked ? CursorLockMode.Locked : CursorLockMode.None;
@@ -126,17 +138,20 @@ namespace DontSayHello
 
         void Update()
         {
+            if (PauseMenu.Paused) return;            // the pause menu owns mouse and keyboard
             bool console = DevConsole.BlocksInput;   // typing in the dev console: no movement / look
             var kb = console ? null : Keyboard.current;
             var mouse = console ? null : Mouse.current;
             var pad = console ? null : Gamepad.current;
 
-            if (kb != null && kb.escapeKey.wasPressedThisFrame) LockCursor(false);
             if (mouse != null && mouse.leftButton.wasPressedThisFrame && Cursor.lockState != CursorLockMode.Locked) LockCursor(true);
 
             // Look
             Vector2 look = Vector2.zero;
-            if (mouse != null && Cursor.lockState == CursorLockMode.Locked) look += mouse.delta.ReadValue() * mouseSensitivity;
+            bool lookOk = Application.isFocused && ignoreLookFrames <= 0;
+            if (ignoreLookFrames > 0) ignoreLookFrames--;
+            if (lookOk && mouse != null && Cursor.lockState == CursorLockMode.Locked)
+                look += Vector2.ClampMagnitude(mouse.delta.ReadValue(), 200f) * mouseSensitivity * GameSettings.Sensitivity;   // no single-frame jumps
             if (pad != null) look += pad.rightStick.ReadValue() * gamepadLookSpeed * Time.deltaTime;
             transform.Rotate(0f, look.x, 0f);
             pitch = Mathf.Clamp(pitch - look.y, -maxPitch, maxPitch);
@@ -145,16 +160,16 @@ namespace DontSayHello
             Vector2 move = Vector2.zero;
             if (kb != null)
             {
-                if (kb.wKey.isPressed) move.y += 1;
-                if (kb.sKey.isPressed) move.y -= 1;
-                if (kb.dKey.isPressed) move.x += 1;
-                if (kb.aKey.isPressed) move.x -= 1;
+                if (Controls.Held(Controls.Act.Forward)) move.y += 1;
+                if (Controls.Held(Controls.Act.Back)) move.y -= 1;
+                if (Controls.Held(Controls.Act.Right)) move.x += 1;
+                if (Controls.Held(Controls.Act.Left)) move.x -= 1;
             }
             if (pad != null) move += pad.leftStick.ReadValue();
             move = Vector2.ClampMagnitude(move, 1f);
 
-            bool wantSprint = (kb != null && kb.leftShiftKey.isPressed) || (pad != null && pad.leftStickButton.isPressed);
-            bool wantCreep = (kb != null && (kb.cKey.isPressed || kb.leftCtrlKey.isPressed)) || (pad != null && pad.buttonEast.isPressed);
+            bool wantSprint = (kb != null && Controls.Held(Controls.Act.Sprint)) || (pad != null && pad.leftStickButton.isPressed);
+            bool wantCreep = (kb != null && Controls.Held(Controls.Act.Sneak)) || (pad != null && pad.buttonEast.isPressed);
             bool isSmoking = smokingSlowsYou && smoking != null && smoking.IsSmoking;
             bool moving = move.sqrMagnitude > 0.01f;
 
@@ -168,10 +183,12 @@ namespace DontSayHello
             Vector3 dir = transform.right * move.x + transform.forward * move.y;
             Vector3 horizontal = dir * speed;
 
+            // a long frame (alt-tab, loading hitch) must not fling you through the ground: clamp the step
+            float mdt = Mathf.Min(Time.deltaTime, 0.05f);
             if (cc.isGrounded && verticalVel < 0f) verticalVel = -2f;
-            verticalVel += Physics.gravity.y * Time.deltaTime;
+            verticalVel = Mathf.Max(verticalVel + Physics.gravity.y * mdt, -20f);
 
-            cc.Move((horizontal + Vector3.up * verticalVel) * Time.deltaTime);
+            cc.Move((horizontal + Vector3.up * verticalVel) * mdt);
             Velocity = cc.velocity;
             CurrentSpeed = new Vector3(Velocity.x, 0f, Velocity.z).magnitude;
 

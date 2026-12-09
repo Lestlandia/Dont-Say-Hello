@@ -44,11 +44,10 @@ Shader "DontSayHello/PS1 Shadow Person"
             float _PS1Enabled;
             float4 _PS1SnapRes;
             float _PS1SnapStrength;
-            half4 _PS1FogColor;
-            float4 _PS1FogParams;
+            #include "../PS1Fog.hlsl"
 
             struct Attributes { float4 positionOS : POSITION; float2 uv : TEXCOORD0; };
-            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; half fog : TEXCOORD1; };
+            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; half4 fog : TEXCOORD1; };
 
             float hash(float2 p) { return frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }
 
@@ -64,21 +63,23 @@ Shader "DontSayHello/PS1 Shadow Person"
                 cs.xy = lerp(ndc, floor(ndc * grid + 0.5) / grid, amount) * cs.w;
                 o.positionCS = cs;
                 o.uv = v.uv;
-                float d = max(distance(positionWS, GetCameraPositionWS()) - _PS1FogParams.x, 0.0) * _PS1FogParams.y;
-                o.fog = saturate(1.0 - exp(-d * d)) * _FogInfluence;
+                o.fog = PS1FogAt(positionWS, GetCameraPositionWS());
+                o.fog.a *= _FogInfluence;
                 return o;
             }
 
             half4 frag(Varyings i) : SV_Target
             {
-                half a = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv).a;
+                half4 tx = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv);
+                half a = tx.a;
                 float2 px = floor(i.uv * _TexSize.xy);
                 float n = hash(px + floor(_Time.y * _FlickerFps) * 17.0);
                 // Inside (a≈1) always survives, outside (a≈0) never; the soft rim gets noisy.
                 float threshold = lerp(0.5, n, _EdgeNoise);
                 clip(a - threshold);
                 clip(hash(px * 1.7 + 3.1) - _Dissolve * 1.01); // stable pixel dissolve when he gives up
-                half3 col = lerp(_Color.rgb, _PS1FogColor.rgb, i.fog);
+                // the silhouette is black (rgb 0); only the knife in the stab frames has colour (grey steel, red blood)
+                half3 col = lerp(_Color.rgb + tx.rgb, i.fog.rgb, i.fog.a);
                 // Alpha 0 marks "stalker pixel" in the PS1 render texture; PS1 Present draws these
                 // clean, on top of the sanity glitch (everything else in the scene writes alpha 1).
                 return half4(col, 0);

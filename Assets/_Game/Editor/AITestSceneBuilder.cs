@@ -80,6 +80,8 @@ namespace DontSayHello.EditorTools
             Pair(points, new Vector2Int(2, 0), new Vector2Int(2, 1));
 
             StreetLamps(city);
+            // one cigarette machine: east face of block (1,1), near its south corner (model is built at runtime)
+            CigaretteMachine.Create(new Vector3(BlockInset + Spacing + BlockSize, 0.15f, Spacing + BlockInset + 3f), Quaternion.LookRotation(Vector3.right), city);
             var safe = SafeDoor(city);
 
             // Player

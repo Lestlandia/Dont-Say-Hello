@@ -52,6 +52,9 @@ namespace DontSayHello
         public float pointWeight = 3f;
         [Tooltip("Weight: Waiting ahead - he stands in the middle of the street ahead of you, on your route.")]
         public float waitAheadWeight = 1f;
+        [Tooltip("Waiting ahead: if you haven't seen him (on screen, in line of sight) after this many seconds, he is quietly placed again further ahead. 0 = off.")]
+        public float waitAheadUnseenReplace = 45f;
+        public float WaitUnseenTimer { get; private set; }
         [Tooltip("Weight: Shadowing - he walks along the other side of the street at your pace.")]
         public float shadowWeight = 1f;
         [Tooltip("Weight: Echo - only footsteps behind you that copy yours.")]
@@ -105,7 +108,8 @@ namespace DontSayHello
         public float TimeToNextRoll { get; private set; }
         public float LastChance { get; private set; }
         public EncounterType LastType { get; private set; }
-        public bool Suspended => ScriptedEncounter.AnyActive;
+        /// Nothing rolls while the scripted encounter runs, nor before it has happened at all.
+        public bool Suspended => ScriptedEncounter.AnyActive || !ScriptedEncounter.FirstEncounterDone;
 
         StalkerSpawnPoint[] points;
         class AlleyState { public bool inside, pending; public float lastRoll = -9999f, prevDist = -1f, approach; }
@@ -127,7 +131,7 @@ namespace DontSayHello
         float sinceLast, cooldownTimer;
         bool spawning;
 
-        void Awake() { Instance = this; useGUILayout = false; if (GetComponent<EchoSteps>() == null) gameObject.AddComponent<EchoSteps>(); }
+        void Awake() { Instance = this; useGUILayout = false; if (GetComponent<EchoSteps>() == null) gameObject.AddComponent<EchoSteps>(); if (GetComponent<LampCamp>() == null) gameObject.AddComponent<LampCamp>(); }
 
         PhoneMap Map => map != null ? map : (map = FindAnyObjectByType<PhoneMap>());
         PhoneMap map;
@@ -144,6 +148,19 @@ namespace DontSayHello
         void Update()
         {
             if (stalker == null) return;
+
+            // Waiting ahead, never seen: move him to a new spot ahead every waitAheadUnseenReplace seconds (only while off screen)
+            if (stalker.Active && stalker.Encounter == EncounterType.WaitAhead && stalker.State == StalkerState.Waiting && !stalker.EverSeen && waitAheadUnseenReplace > 0f)
+            {
+                if (!DevConsole.IsOpen) WaitUnseenTimer += Time.deltaTime;
+                if (WaitUnseenTimer >= waitAheadUnseenReplace && !stalker.IsSeen)
+                {
+                    WaitUnseenTimer = 0f;
+                    if (!TryFree(EncounterType.WaitAhead)) WaitUnseenTimer = waitAheadUnseenReplace - 3f;
+                    else HUD.Log("Waiting ahead: unseen, placed again");
+                }
+            }
+            else WaitUnseenTimer = 0f;
 
             bool blocked = stalker.Active || EchoSteps.Active || !directorEnabled || Suspended || spawning;
             if (stalker.Active || EchoSteps.Active || Suspended) { sinceLast = 0f; cooldownTimer = cooldown; }
@@ -273,8 +290,7 @@ namespace DontSayHello
                 if (!found) { Debug.Log("[StalkerDirector] WaitAhead: FAILED, no street spot ahead out of view"); return false; }
                 LastType = type;
                 Debug.Log($"[StalkerDirector] Spawn WaitAhead in the street at {best}");
-                stalker.BeginWaiting(best);
-                return true;
+                return stalker.BeginWaiting(best);
             }
             if (type == EncounterType.Shadow)
             {
@@ -303,8 +319,8 @@ namespace DontSayHello
                     if (!UnityEngine.AI.NavMesh.SamplePosition(c, out var h, 2f, UnityEngine.AI.NavMesh.AllAreas)) continue;
                     if (stalker.CanPlayerSee(h.position)) continue;
                     LastType = type;
+                    if (!stalker.BeginShadow(h.position, A, B)) continue;   // refused by the spawn guard: try the next spot
                     Debug.Log($"[StalkerDirector] Spawn Shadow across the street at {h.position}");
-                    stalker.BeginShadow(h.position, A, B);
                     return true;
                 }
                 Debug.Log("[StalkerDirector] Shadow: FAILED, no spot across the street out of view");
@@ -353,7 +369,7 @@ namespace DontSayHello
         {
             if (!ShowPoints || points == null) return;
             var cam = Camera.main; if (cam == null) return;
-            var style = new GUIStyle(GUI.skin.label) { fontSize = 12 };
+            var style = new GUIStyle(GUI.skin.label) { font = GameAssets.GameFont, fontSize = 12 };
             foreach (var pt in points)
             {
                 if (pt == null) continue;

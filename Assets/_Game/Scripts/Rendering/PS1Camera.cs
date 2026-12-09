@@ -33,10 +33,17 @@ namespace DontSayHello
         [Tooltip("Fog colour that distant geometry fades into. Default: dense whitish night fog. " +
                  "Darken it if far buildings look too bright against the black sky.")]
         public Color fogColor = new Color(0.784f, 0.8f, 0.816f); // #C8CCD0 pale grey-white
-        [Tooltip("Distance (m) before fog starts to build up.")]
-        public float fogStart = 0f;
-        [Tooltip("Exponential-squared fog density. 0.065 ≈ 30 m visibility, 0.05 ≈ 40 m, 0.09 ≈ 22 m.")]
-        [Range(0f, 0.3f)] public float fogDensity = 0.065f;
+        [Tooltip("Distance (m) that stays clear before the fog starts to build up.")]
+        public float fogStart = 12f;
+        [Tooltip("How thick the fog is. The readout below shows the distances. 0.03 = street readable to ~30 m, near-white ~70 m, gone at ~85 m.")]
+        [Range(0.005f, 0.15f)] public float fogDensity = 0.03f;
+        [Tooltip("Multiplies the density (GameQuality sets it a bit higher on Low).")]
+        public float fogDensityScale = 1f;
+        [Tooltip("Height of the white fog band on the sky (0-1 of straight up). Above it the sky fades to Sky Colour; fogged objects take the same colour, so nothing sticks out of the fog.")]
+        [Range(0.05f, 1f)] public float horizonBand = 0.35f;
+        [Tooltip("Put the camera's far clip where the fog is ~99%, so the end of the view distance is never visible.")]
+        public bool autoFarClip = true;
+        [SerializeField, HideInInspector] int fogVersion;
         [Tooltip("Flat ambient light added to every PS1 Lit surface.")]
         public Color ambient = new Color(0.17f, 0.14f, 0.12f);
 
@@ -70,6 +77,23 @@ namespace DontSayHello
         static readonly int ID_AffineStrength = Shader.PropertyToID("_PS1AffineStrength");
         static readonly int ID_FogColor = Shader.PropertyToID("_PS1FogColor");
         static readonly int ID_FogParams = Shader.PropertyToID("_PS1FogParams");
+        static readonly int ID_SkyColor = Shader.PropertyToID("_PS1SkyColor");
+
+        /// Effective fog density (with the quality scale).
+        public float Density => Mathf.Max(1e-4f, fogDensity * fogDensityScale);
+        /// Distance (m) where the fog reaches `amount` (0-1).
+        public float FogDistance(float amount) => fogStart + Mathf.Sqrt(-Mathf.Log(1f - Mathf.Clamp(amount, 0f, 0.9999f))) / Density;
+        /// Far clip: fog ~99%.
+        public float FarDistance => FogDistance(0.99f) + 2f;
+        Transform skyDome;
+
+        /// Older scenes had a very dense, hard fog (0 m start, 0.065): move them to the softer default once.
+        void MigrateFog()
+        {
+            if (fogVersion >= 2) return;
+            if (Mathf.Approximately(fogStart, 0f) && Mathf.Approximately(fogDensity, 0.065f)) { fogStart = 12f; fogDensity = 0.03f; }
+            fogVersion = 2;
+        }
         static readonly int ID_Ambient = Shader.PropertyToID("_PS1Ambient");
         static readonly int ID_Res = Shader.PropertyToID("_Res");
         static readonly int ID_Mono = Shader.PropertyToID("_Monochrome");
@@ -80,6 +104,7 @@ namespace DontSayHello
         void Awake()
         {
             Instance = this;
+            MigrateFog();
             worldCamera = GetComponent<Camera>();
             worldCamera.clearFlags = CameraClearFlags.SolidColor;
             // The render texture's alpha channel marks stalker pixels (drawn glitch-free by PS1 Present).
@@ -89,8 +114,27 @@ namespace DontSayHello
             var urp = worldCamera.GetUniversalAdditionalCameraData();
             if (urp != null) Lean(urp);
             BuildDisplay();
+            BuildSky();
             Apply();
             PushGlobals();
+        }
+
+        /// Sky dome behind everything: white fog at the horizon, Sky Colour (black) above. Follows the camera.
+        void BuildSky()
+        {
+            var sh = Resources.Load<Shader>("PS1Sky");
+            if (sh == null) return;
+            var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            go.name = "[PS1 Sky Dome]";
+            Destroy(go.GetComponent<Collider>());
+            var r = go.GetComponent<MeshRenderer>();
+            r.sharedMaterial = new Material(sh) { name = "PS1 Sky (runtime)" };
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            r.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+            r.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+            go.transform.SetParent(transform, false);
+            skyDome = go.transform;
         }
 
         void BuildDisplay()
@@ -190,8 +234,16 @@ namespace DontSayHello
 
         void PushGlobals()
         {
+            float far = FarDistance;
+            if (autoFarClip && !Mathf.Approximately(worldCamera.farClipPlane, far)) worldCamera.farClipPlane = far;
+            if (skyDome != null)
+            {
+                skyDome.localPosition = Vector3.zero;
+                skyDome.localScale = Vector3.one * (worldCamera.farClipPlane * 1.8f);   // radius 0.9 x far: inside the far clip
+            }
             Shader.SetGlobalColor(ID_FogColor, fogColor);
-            Shader.SetGlobalVector(ID_FogParams, new Vector4(fogStart, fogDensity, 0, 0));
+            Shader.SetGlobalColor(ID_SkyColor, skyColor);
+            Shader.SetGlobalVector(ID_FogParams, new Vector4(fogStart, Density, horizonBand, worldCamera.farClipPlane));
             Shader.SetGlobalColor(ID_Ambient, ambient);
             Shader.SetGlobalFloat(ID_SnapStrength, snapStrength);
             Shader.SetGlobalFloat(ID_AffineStrength, affineStrength);
@@ -214,6 +266,7 @@ namespace DontSayHello
 
         void OnValidate()
         {
+            MigrateFog();
             if (Application.isPlaying && worldCamera != null && rt != null) { Apply(); PushGlobals(); }
         }
     }

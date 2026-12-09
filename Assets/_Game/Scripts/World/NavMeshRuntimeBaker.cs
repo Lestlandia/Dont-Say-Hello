@@ -24,7 +24,7 @@ namespace DontSayHello
 
         NavMeshDataInstance instance;
 
-        void Awake() => Bake();
+        void Awake() { if (!instance.valid) Bake(); }   // the city bakes earlier, before switching the game on
 
         public void Bake()
         {

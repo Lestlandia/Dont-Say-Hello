@@ -11,7 +11,7 @@ namespace DontSayHello
         [Tooltip("Seconds until it reappears (0 = never). Handy for testing.")]
         public float respawnSeconds = 5f;
 
-        public string Prompt => $"[E] Take cigarettes (+{amount})";
+        public string Prompt => $"{Controls.Tag(Controls.Act.Interact)} Take cigarettes (+{amount})";
 
         public void Interact(GameObject player)
         {

@@ -16,6 +16,7 @@ Shader "DontSayHello/PS1 Lit"
         [Toggle] _AlphaClip ("Alpha Clip", Float) = 0
         _Cutoff ("Alpha Cutoff", Range(0,1)) = 0.5
         [Enum(UnityEngine.Rendering.CullMode)] _Cull ("Cull", Float) = 2
+        _MaskAlpha ("Present Mask (1 = normal, 0.6 = keeps its colour in the grey world: blood)", Float) = 1
     }
 
     SubShader
@@ -34,6 +35,7 @@ Shader "DontSayHello/PS1 Lit"
             half _Unlit;
             half _AlphaClip;
             half _Cutoff;
+            half _MaskAlpha;
         CBUFFER_END
 
         // Globals set by PS1Camera
@@ -41,14 +43,7 @@ Shader "DontSayHello/PS1 Lit"
         float4 _PS1SnapRes;
         float _PS1AffineStrength; // global multiplier (PS1Camera)
         float _PS1SnapStrength;   // global multiplier (PS1Camera)
-        half4 _PS1FogColor;
-        float4 _PS1FogParams; // x = start, y = exp2 density
-
-        half PS1Fog(float dist)
-        {
-            float d = max(dist - _PS1FogParams.x, 0.0) * _PS1FogParams.y;
-            return saturate(1.0 - exp(-d * d));
-        }
+        #include "PS1Fog.hlsl"
         half4 _PS1Ambient;
 
         float4 PS1Snap(float4 positionCS)
@@ -93,7 +88,7 @@ Shader "DontSayHello/PS1 Lit"
                 float2 uvPersp    : TEXCOORD0;
                 noperspective float3 uvAffine : TEXCOORD1; // uv * w, w
                 half3  light      : TEXCOORD2;
-                half   fog        : TEXCOORD3;
+                half4  fog        : TEXCOORD3;
                 half4  color      : COLOR;
             };
 
@@ -139,8 +134,7 @@ Shader "DontSayHello/PS1 Lit"
                 o.uvPersp = uv;
                 o.uvAffine = float3(uv * o.positionCS.w, o.positionCS.w);
 
-                float dist = distance(positionWS, GetCameraPositionWS());
-                o.fog = PS1Fog(dist);
+                o.fog = PS1FogAt(positionWS, GetCameraPositionWS());
                 o.color = v.color;
                 return o;
             }
@@ -152,8 +146,8 @@ Shader "DontSayHello/PS1 Lit"
                 half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, uv) * _BaseColor;
                 if (_AlphaClip > 0.5) clip(tex.a - _Cutoff);
                 half3 col = tex.rgb * i.light + _EmissionColor.rgb;
-                col = lerp(col, _PS1FogColor.rgb, i.fog);
-                return half4(col, 1);
+                col = lerp(col, i.fog.rgb, i.fog.a);
+                return half4(col, _MaskAlpha);
             }
             ENDHLSL
         }

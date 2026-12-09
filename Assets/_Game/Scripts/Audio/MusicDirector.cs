@@ -39,19 +39,31 @@ namespace DontSayHello
         public static bool HasEscaped { get; private set; }
         /// Dev console: pretend you have (or haven't) outrun him already.
         public static void SetEscaped(bool v) => HasEscaped = v;
+        /// Set = this music regardless of the stalker (the office at the end: Silent). null = normal.
+        public static MusicState? Forced;
 
         AudioSource a, b;          // a = current, b = fading out
         float fadeTime, fadeT = 1f;
         StalkerState lastStalker = StalkerState.Dormant;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void ResetStatics() { HasEscaped = false; Instance = null; }
+        static void ResetStatics() { HasEscaped = false; Forced = null; Instance = null; }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Bootstrap()
         {
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded -= OnSceneLoaded;
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnSceneLoaded;   // also every scene loaded later (menu -> town)
+            Ensure();
+        }
+
+        static void OnSceneLoaded(UnityEngine.SceneManagement.Scene s, UnityEngine.SceneManagement.LoadSceneMode m) => Ensure();
+
+        static void Ensure()
+        {
             if (FindAnyObjectByType<MusicDirector>() != null) return;
-            new GameObject("Music Director").AddComponent<MusicDirector>();
+            var md = new GameObject("Music Director").AddComponent<MusicDirector>();
+            if (FindAnyObjectByType<MainMenu>() != null) md.volume *= 0.45f;   // title screen: the idle track, quietly
         }
 
         void Awake()
@@ -61,6 +73,13 @@ namespace DontSayHello
 #if UNITY_EDITOR
             AutoFill();
 #endif
+            var ga = GameAssets.Get();   // builds: the editor-only AutoFill does not exist there
+            if (ga != null)
+            {
+                if (preChase.Count == 0) preChase.AddRange(ga.preChase);
+                if (chase.Count == 0) chase.AddRange(ga.chase);
+                if (postChase.Count == 0) postChase.AddRange(ga.postChase);
+            }
             a = MakeSource(); b = MakeSource();
         }
 
@@ -80,7 +99,7 @@ namespace DontSayHello
                 HasEscaped = true;                       // gave up / lost you / safe door / despawned
             lastStalker = st;
 
-            var want = st == StalkerState.Chase ? MusicState.Chase : (HasEscaped ? MusicState.PostChase : MusicState.PreChase);
+            var want = Forced ?? (st == StalkerState.Chase ? MusicState.Chase : (HasEscaped ? MusicState.PostChase : MusicState.PreChase));
             if (want != State)
                 Switch(want, want == MusicState.Chase ? toChaseFade : (State == MusicState.Chase ? fromChaseFade : crossfade));
 

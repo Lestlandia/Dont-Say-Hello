@@ -23,11 +23,10 @@ Shader "DontSayHello/PS1 Sign Text"
 
             sampler2D _MainTex;
             fixed4 _Color;
-            fixed4 _PS1FogColor;
-            float4 _PS1FogParams;
+            #include "../PS1Fog.hlsl"
 
             struct appdata { float4 vertex : POSITION; fixed4 color : COLOR; float2 uv : TEXCOORD0; };
-            struct v2f { float4 pos : SV_POSITION; fixed4 color : COLOR; float2 uv : TEXCOORD0; float fog : TEXCOORD1; };
+            struct v2f { float4 pos : SV_POSITION; fixed4 color : COLOR; float2 uv : TEXCOORD0; float4 fog : TEXCOORD1; };
 
             v2f vert(appdata v)
             {
@@ -36,9 +35,7 @@ Shader "DontSayHello/PS1 Sign Text"
                 o.color = v.color * _Color;
                 o.uv = v.uv;
                 float3 wp = mul(unity_ObjectToWorld, v.vertex).xyz;
-                float d = distance(wp, _WorldSpaceCameraPos);
-                float fd = max(d - _PS1FogParams.x, 0.0) * _PS1FogParams.y;
-                o.fog = saturate(1.0 - exp(-fd * fd));
+                o.fog = PS1FogAt(wp, _WorldSpaceCameraPos);
                 return o;
             }
 
@@ -46,7 +43,7 @@ Shader "DontSayHello/PS1 Sign Text"
             {
                 fixed a = tex2D(_MainTex, i.uv).a * i.color.a;
                 clip(a - 0.05);
-                fixed3 c = lerp(i.color.rgb, _PS1FogColor.rgb, i.fog);
+                fixed3 c = lerp(i.color.rgb, i.fog.rgb, i.fog.a);
                 return fixed4(c, a);
             }
             ENDCG

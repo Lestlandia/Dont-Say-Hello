@@ -1,0 +1,120 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace DontSayHello
+{
+    /// Options > Display: resolution, display mode, VSync, FPS cap. Applied at once, saved, applied again at startup.
+    public static class DisplaySettings
+    {
+        public enum Mode { Fullscreen, Borderless, Windowed }
+        public static readonly string[] ModeNames = { "Fullscreen", "Borderless window", "Windowed" };
+        public static readonly int[] Caps = { 0, 30, 60, 120, 144, 240 };   // 0 = no cap
+
+        public static int Width, Height;     // 0 = native
+        public static Mode DisplayMode = Mode.Borderless;
+        public static bool VSync = true;
+        public static int Cap;               // index into Caps
+        public static bool ShowFps;          // small FPS counter, top right
+
+        static List<Vector2Int> sizes;
+        /// The monitor's resolutions, smallest first, without the refresh-rate duplicates.
+        public static List<Vector2Int> Sizes
+        {
+            get
+            {
+                if (sizes != null) return sizes;
+                sizes = new List<Vector2Int>();
+                foreach (var r in Screen.resolutions) { var v = new Vector2Int(r.width, r.height); if (!sizes.Contains(v)) sizes.Add(v); }
+                var native = Native;
+                if (!sizes.Contains(native)) sizes.Add(native);
+                sizes.Sort((a, b) => a.x != b.x ? a.x.CompareTo(b.x) : a.y.CompareTo(b.y));
+                return sizes;
+            }
+        }
+        public static Vector2Int Native => new Vector2Int(Mathf.Max(640, Display.main.systemWidth), Mathf.Max(360, Display.main.systemHeight));
+        public static Vector2Int Current => Width > 0 && Height > 0 ? new Vector2Int(Width, Height) : Native;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() { sizes = null; }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        static void Load()
+        {
+            try
+            {
+                Width = PlayerPrefs.GetInt("dsh_res_w", 0); Height = PlayerPrefs.GetInt("dsh_res_h", 0);
+                DisplayMode = (Mode)Mathf.Clamp(PlayerPrefs.GetInt("dsh_mode", (int)Mode.Borderless), 0, 2);
+                VSync = PlayerPrefs.GetInt("dsh_vsync", 1) == 1;
+                Cap = Mathf.Clamp(PlayerPrefs.GetInt("dsh_cap", 0), 0, Caps.Length - 1);
+                ShowFps = PlayerPrefs.GetInt("dsh_showfps", 0) == 1;
+            }
+            catch { }
+#if !UNITY_EDITOR
+            ApplyScreen();   // the editor's game view keeps its own size
+#endif
+            ApplyFrameRate();
+        }
+
+        /// Exclusive fullscreen only exists on Windows; elsewhere "Fullscreen" is a borderless window too.
+        static bool Exclusive => DisplayMode == Mode.Fullscreen && Application.platform == RuntimePlatform.WindowsPlayer;
+        /// Does the resolution setting do anything in this mode? A borderless window always covers the desktop at its
+        /// own resolution: a smaller one gets stretched and (on Linux) the mouse clicks land in the wrong place.
+        public static bool ResolutionApplies => DisplayMode == Mode.Windowed || Exclusive;
+
+        public static void ApplyScreen()
+        {
+            var r = ResolutionApplies ? Current : Native;
+            var m = DisplayMode == Mode.Windowed ? FullScreenMode.Windowed : Exclusive ? FullScreenMode.ExclusiveFullScreen : FullScreenMode.FullScreenWindow;
+            Screen.SetResolution(r.x, r.y, m);
+        }
+
+        public static void ApplyFrameRate()
+        {
+            QualitySettings.vSyncCount = VSync ? 1 : 0;
+            Application.targetFrameRate = VSync || Caps[Cap] == 0 ? -1 : Caps[Cap];
+        }
+
+        public static void Save()
+        {
+            try
+            {
+                PlayerPrefs.SetInt("dsh_res_w", Width); PlayerPrefs.SetInt("dsh_res_h", Height);
+                PlayerPrefs.SetInt("dsh_mode", (int)DisplayMode); PlayerPrefs.SetInt("dsh_vsync", VSync ? 1 : 0); PlayerPrefs.SetInt("dsh_cap", Cap); PlayerPrefs.SetInt("dsh_showfps", ShowFps ? 1 : 0);
+                PlayerPrefs.Save();
+            }
+            catch { }
+        }
+
+        // ---- "Keep these settings?": a resolution / mode change reverts by itself after 10 s unless confirmed
+        static int bw, bh; static Mode bmode;
+        public static bool Pending { get; private set; }
+        public static float RevertAt { get; private set; }
+        static void BeginChange()
+        {
+            if (!Pending) { bw = Width; bh = Height; bmode = DisplayMode; }
+            Pending = true; RevertAt = Time.unscaledTime + 10f;
+        }
+        public static void Keep() { Pending = false; Save(); }
+        public static void Revert()
+        {
+            Pending = false;
+            Width = bw; Height = bh; DisplayMode = bmode;
+            ApplyScreen(); Save();
+        }
+
+        public static void StepResolution(int d)
+        {
+            if (!ResolutionApplies) return;
+            BeginChange();
+            var list = Sizes; int i = list.IndexOf(Current); if (i < 0) i = list.Count - 1;
+            i = Mathf.Clamp(i + d, 0, list.Count - 1);
+            var v = list[i];
+            if (v == Native) { Width = Height = 0; } else { Width = v.x; Height = v.y; }
+            ApplyScreen();   // saved when kept
+        }
+        public static void StepMode(int d) { BeginChange(); DisplayMode = (Mode)(((int)DisplayMode + d + 3) % 3); ApplyScreen(); }
+        public static void ToggleVSync() { VSync = !VSync; ApplyFrameRate(); Save(); }
+        public static void ToggleFps() { ShowFps = !ShowFps; Save(); }
+        public static void StepCap(int d) { Cap = (Cap + d + Caps.Length) % Caps.Length; ApplyFrameRate(); Save(); }
+    }
+}

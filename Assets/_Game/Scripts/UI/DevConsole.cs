@@ -92,9 +92,9 @@ namespace DontSayHello
             if (bg == null)
             {
                 bg = new Texture2D(1, 1); bg.SetPixel(0, 0, new Color(0f, 0f, 0f, 0.85f)); bg.Apply();
-                logStyle = new GUIStyle(GUI.skin.label) { fontSize = 14, richText = false, wordWrap = true };
+                logStyle = new GUIStyle(GUI.skin.label) { font = GameAssets.GameFont, fontSize = 14, richText = false, wordWrap = true };
                 logStyle.normal.textColor = new Color(0.85f, 0.85f, 0.85f);
-                inputStyle = new GUIStyle(GUI.skin.textField) { fontSize = 16 };
+                inputStyle = new GUIStyle(GUI.skin.textField) { font = GameAssets.GameFont, fontSize = 16 };
                 inputStyle.normal.textColor = inputStyle.focused.textColor = Color.white;
             }
 
@@ -209,6 +209,11 @@ namespace DontSayHello
                 var s = StalkerAI.Instance; if (s == null) { Print("No stalker."); return; }
                 s.ForceChase(); Print("Chase.");
             });
+            Register("die", "Get caught now: plays the death (stab, blood pool, game over)", a =>
+            {
+                var g = GameSession.Instance; if (g == null) { Print("No game session in this scene."); return; }
+                g.Die(); Print("Caught.");
+            });
             Register("despawn", "Remove the stalker", a =>
             {
                 var s = StalkerAI.Instance; if (s == null) { Print("No stalker."); return; }
@@ -219,11 +224,23 @@ namespace DontSayHello
                 var s = StalkerAI.Instance; if (s == null) { Print("No stalker."); return; }
                 Print($"State {s.State}, encounter {s.Encounter}, seen {s.IsSeen}, distance {s.DistanceToPlayer:0.0} m, last give-up roll: {s.LastGiveUpRoll}");
             });
-            Register("reset", "Reset the scripted (first) encounter", a =>
+            Register("reset", "Reset the scripted (first) encounter and the 'first encounter done' lock on everything else", a =>
             {
                 int n = 0; foreach (var e in FindObjectsByType<ScriptedEncounter>()) { e.ResetEncounter(); n++; }
                 StalkerDirector.Instance?.ResetPity();
-                Print($"Reset {n} scripted encounter(s).");
+                Print($"Reset {n} scripted encounter(s). First encounter done: {ScriptedEncounter.FirstEncounterDone}");
+            });
+            Register("hello", "Play the 'say hello' subtitles (\"Hello?\" ... \"...\")", a => { SayHello.Play(); Print("Hello?"); });
+            Register("say <text>", "Show a subtitle line", a => { if (a.Length == 0) { Print("say <text>"); return; } Subtitles.Say(string.Join(" ", a), 2.5f); });
+            Register("first [done|place]", "Is the first encounter done (everything else waits for it)? 'first done' unlocks it, 'first place' puts him ahead of you on your route now", a =>
+            {
+                if (a.Length > 0 && a[0].ToLowerInvariant() == "done") { foreach (var e in FindObjectsByType<ScriptedEncounter>()) e.enabled = false; }
+                if (a.Length > 0 && a[0].ToLowerInvariant() == "place")
+                {
+                    foreach (var e in FindObjectsByType<ScriptedEncounter>()) Print(e.PlaceAhead() ? $"Placed at {e.transform.position}" : "No spot found ahead (see Console).");
+                    return;
+                }
+                Print($"First encounter done: {ScriptedEncounter.FirstEncounterDone}");
             });
             Register("director [on|off]", "Print the director's state (cooldown, ready spawn points, last rolls), or turn it on/off", a =>
             {
@@ -242,6 +259,39 @@ namespace DontSayHello
             {
                 var m = FindAnyObjectByType<PhoneMap>(); if (m == null) { Print("No PhoneMap."); return; }
                 m.TriggerGhost(); Print("Second dot flashed (only visible if the phone is up).");
+            });
+            Register("lampcamp", "Kill the lamp you stand under (or the nearest) now: lamp dies, he appears at the edge of the dark", a =>
+            {
+                var lc = FindAnyObjectByType<LampCamp>(); if (lc == null) { Print("No LampCamp (needs a StalkerDirector)."); return; }
+                Print(lc.Force());
+            });
+            Register("jumpscare [0-1]", "Play the jumpscare screen effect (red, extreme glitch) without a stinger", a =>
+            {
+                JumpscareFX.Trigger(a.Length > 0 ? ArgF(a, 0, 0f, 1f) : 1f); Print("Jumpscare.");
+            });
+            Register("cigs <n>", "Set how many cigarettes you have", a =>
+            {
+                var p = PlayerController.Instance; var s = p != null ? p.GetComponent<Smoking>() : null;
+                if (s == null) { Print("No Smoking."); return; }
+                s.cigarettes = Mathf.Clamp(Mathf.RoundToInt(ArgF(a, 0, 0f, 999f)), 0, Mathf.Max(s.maxCigarettes, 999)); Print($"Cigarettes {s.cigarettes}");
+            });
+            Register("machines [tp]", "List cigarette machines (distance, stock); 'machines tp' teleports you in front of the nearest", a =>
+            {
+                var p = PlayerController.Instance;
+                if (CigaretteMachine.All.Count == 0) { Print("No cigarette machines in this scene."); return; }
+                CigaretteMachine near = null; float nd = float.MaxValue;
+                foreach (var m in CigaretteMachine.All)
+                {
+                    float d = p != null ? Vector3.Distance(p.transform.position, m.transform.position) : 0f;
+                    Print($"  {m.transform.position:F0}  {d:0} m  stock {m.stock}{(m.Seen ? "  (seen)" : "")}");
+                    if (d < nd) { nd = d; near = m; }
+                }
+                if (a.Length > 0 && a[0] == "tp" && p != null && near != null)
+                {
+                    var t = near.transform;
+                    p.Teleport(t.position + t.forward * 1.3f + Vector3.up * 0.3f, Quaternion.LookRotation(-t.forward));
+                    Print("Teleported to the nearest machine.");
+                }
             });
             Register("stinger", "Play a random stinger", a =>
             {

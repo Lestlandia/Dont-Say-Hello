@@ -101,11 +101,13 @@ namespace DontSayHello
             r.renderMode = ParticleSystemRenderMode.Billboard;
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             r.receiveShadows = false;
+            if (material == null && GameAssets.Get() != null) material = GameAssets.Get().snowMaterial; // build-safe saved material
             r.sharedMaterial = material != null ? material : MakeMaterial();
             return p;
         }
 
-        static Material MakeMaterial()
+        /// Also used by the editor to save Materials/Snow.mat for builds.
+        public static Material MakeMaterial()
         {
             var shader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
             if (shader == null) { Debug.LogWarning("SnowFollower: URP particle shader not found, assign a material."); return null; }

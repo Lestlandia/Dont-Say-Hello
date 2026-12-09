@@ -33,7 +33,7 @@ Controls: WASD to move, Shift to sprint, C or Ctrl to creep, mouse to look, E to
 
 **Sanity**: a value from 0 to 100, starting at `startValue`. LightZone and DarkZone add their rates while you stand in them, and Smoking adds to it directly. Put it on the player root (the object with the CharacterController, so the trigger zones can detect it).
 
-**Smoking**: press F to smoke one cigarette, about 11 s in total. The phases are TakeOut (pack, into the mouth), Lighter, Grab (take it out of the mouth), two rounds of Drag and Exhale, then Throw (flick the butt). It adds `sanityGain` (60) spread over that time. You can still walk and sprint, unless you turn on `smokingSlowsYou` on PlayerController. Starting to smoke puts the phone away, and the phone can't be raised while you smoke. You only have `cigarettes` many. It needs Sanity on the same object. The hand viewmodel is hidden unless you're smoking (`showWhenIdle` on ViewmodelSprite).
+**Smoking**: press F to smoke one cigarette, about 11 s (`lightTime` 1.2 + `smokeTime` 10). No hands: the cigarette appears lit in your mouth (lighter click, small flame at the tip), burns down, the ember flares on each drag (every `dragInterval` s) followed by an exhale puff, and when it's done it simply disappears. It adds `sanityGain` (60) spread over that time. You can still walk, sprint and use the phone, unless you turn on `smokingSlowsYou` on PlayerController. You only have `cigarettes` many. It needs Sanity on the same object.
 
 **Interactor**: casts a ray from the camera. When you look at something with an `IInteractable` component and press E, it calls `Interact()`, and the HUD shows that object's `Prompt`. To make your own interactables, write a MonoBehaviour that implements `IInteractable` and put it on an object with a normal collider. Trigger colliders are ignored, so that LightZones and similar triggers don't block the ray.
 
@@ -61,7 +61,7 @@ Controls: WASD to move, Shift to sprint, C or Ctrl to creep, mouse to look, E to
 
 **SanityGlitch**: put it next to PS1Camera (it requires it). Below `startSanity`, the screen slowly gains horizontal tears, a slight colour split, grain and a darker vignette. Each one has its own strength slider (defaults 0.5, half the old strength). **Static Noise** (the rolling noise band and flashes) is 0, which means off. It starts at 40 sanity with a curve of 1.8, so it stays subtle until sanity is low. Call `Burst()` for a short spike. It is at full strength at `fullSanity`. To preview it without changing sanity, set `debugOverride`.
 
-**ViewmodelSprite**: a Doom-style 2D hand at the bottom of the screen. It is drawn through the low-res render, so it gets pixelated and glitched too. It bobs while you walk and plays the lighter, drag (ember glows) and exhale frames while smoking. Put it on the player Camera. To use real art, fill `idle`, `lighter[]`, `drag[]` and `exhale[]`; any slot left empty first loads `Sprites/Resources/Hands/hand_<idle|lighter0-1|drag0-2|exhale0-2>.png` (the photo hand: 256×256, bottom-centred), and only falls back to generated placeholder frames (**PlaceholderHands**) if those files are missing. To swap in new art, overwrite those PNGs with the same names.
+**ViewmodelSprite**: draws the cigarette in your mouth while smoking: from the bottom centre of the screen, slightly angled (`mouthOffset`, `angle`), drawn through the low-res render so it gets pixelated and glitched too. Bobs while you walk, burns down, wisps rise from the ember. The pixel cigarette is generated in code (placeholder); put a sprite into `cigaretteSprite` (filter at the bottom) to use real art. Put it on the player Camera.
 
 **Shaders**
 - `Shaders/PS1Lit.shader` (**DontSayHello/PS1 Lit**) is for world materials. It has per-vertex lighting from the main light and point/spot lights (works with both Forward and Forward+), vertex snapping, affine texture warping and linear fog. Per-material sliders control how much warp and snap each material gets. For pixelated textures, set the texture's Filter Mode to **Point**.
@@ -105,7 +105,7 @@ Optionally (**Lamp Flicker Warning**, off by default) it flickers the nearest la
 
 **AlleySpawnPoint**: put an empty GameObject at an alley mouth with its blue Z arrow pointing out to the street. **Depth** sets the 'Deeper' spot. **Cross To** pairs it with the alley across the street.
 
-**ScriptedEncounter**: the real corner. He stands frozen at this object; the first sighting is silent. With **Chase On Second Look** (on), once you've seen him, looked away for **Look Away Time** (0.5 s) and look at him again, he chases you immediately at any distance (with a chase stinger). If you walk more than **Release Distance** away without looking back, he starts following you unseen in the meantime. Console `reset` restarts it.
+**ScriptedEncounter**: the real corner. He stands frozen at this object; the first sighting is silent. With **Chase On Second Look** (on), once you've seen him, looked away for **Look Away Time** (0.5 s) and look at him again, he chases you immediately at any distance (with a chase stinger). If you walk more than **Release Distance** away without looking back, he starts following you unseen in the meantime. Console `reset` restarts it. **Nothing else happens before it**: until the first encounter is done (his chase starts, or it ends any other way) the director, echo steps, shadowing, waiting-ahead, lamp camping (no flicker, buzz or lamp death) and the phone's ghost dot are all off (`ScriptedEncounter.FirstEncounterDone`; turn **Blocks Everything Until Done** off to opt out). `reset` resets that lock too; `first` shows it, `first done` unlocks it. **Say hello** (**Allow Hello**, on): walk within **Hello Reach** (3 m) while he stands there, look at him and press E ("[E] Say hello"): subtitles "Hello?" (1.5 s) then "..." (2 s). He doesn't react; the encounter carries on as designed. Once per encounter; **Hello Sanity Loss** (3) after his line. The Interactor offers collider-less things like him via `IProximityInteractable`.
 
 **SafeZone**: a trigger collider plus SafeZone. Reaching it ends a chase.
 
@@ -122,8 +122,10 @@ Optionally (**Lamp Flicker Warning**, off by default) it flickers the nearest la
 Crossfades: Start Fade 2.5 s, To Chase 0.5 s, From Chase 3 s, other 1.5 s; Volume 0.6. The music files import as Streaming. For a build, put a MusicDirector into the scene once so the clips get saved with it.
 
 ## Phone
+**Routing**: PhoneMap builds a graph from `streets` (segment ends within 0.5 m join) and draws an A* route along the streets to the destination; more than `offRouteDistance` (14 m) off the route = "recalculating" and a new route. Only streets near you are drawn.
 
-**PhoneViewmodel**: a Doom-style phone in the left hand at the bottom-left of the screen. Tab raises and lowers it with a short tilt-in animation, and it bobs while you walk. Put it on the player Camera; it requires PhoneMap. **PlaceholderPhone** generates the hand-and-phone sprite.
+
+**PhoneViewmodel**: the phone as a HUD overlay, no hand. Tab slides a plain dark phone panel with the live map into the bottom-right corner (`margin`), away from the sanity / stamina meters. Drawn through the low-res render, so the sanity glitch affects it. Works while smoking. Put it on the player Camera; it requires PhoneMap.
 
 **PhoneMap**: draws the dark-mode map app into a small 52×92 px point-filtered texture. The map turns with you (your facing is always up). It shows the streets (`streets` = line segments x0, z0, x1, z1 in world metres), a blue route to `destination` (a red pin that stays at the edge when off-screen), your dot with a heading arrow, a 01:xx clock, battery, metres and minutes left, and a "RECALCULATING ROUTE..." banner (`ShowRecalculating()`, or R while testing). For now the route is a straight line; real routing comes later. **PixelFont** is the tiny 3×5 font it uses.
 
@@ -134,7 +136,9 @@ Crossfades: Start Fade 2.5 s, To Chase 0.5 s, From Chase 3 s, other 1.5 s; Volum
 - The world renders once into the low-res target; both cameras skip depth/opaque texture copies, shadows, AA and post-processing (`PS1Camera.Lean`). The URP PC asset has depth/opaque textures, HDR and additional-light shadows off, and the SSAO renderer feature is disabled (the PS1 look never used them).
 - Snow has no particle collision any more (thousands of flakes doing physics queries every frame); flakes fall through the ground and expire.
 - The director checks spawn points 10x a second instead of every frame; the HUD rebuilds its debug text 4x a second and stops making garbage strings every frame.
-- `Core/GameQuality.cs`: console `quality low|medium|high` (remembered). Low = 180-line render, a third of the snow, every other street lamp off, view distance 70 m (fog hides it). VSync is on.
+- Street lamps have no per-frame script of their own: `World/LampManager.cs` (created automatically) keeps a grid of all lamps and only updates the ones near the camera. Light pool + glow within **Visual Radius** (90 m), the real point Light only within **Light Radius** (45 m; fog hides lighting beyond that), every other lamp's light off on Low. In the 1,300-lamp sample city this took the main thread from about 2.2 ms to 0.7 ms (lamp scripts 0.96 ms -> 0.01 ms, culling 0.29 -> 0.09 ms).
+- Generated cities: about 1.27M vertices in total, but the 80 m view distance (70 m on Low) with the fog means a frame draws only about 80 batches / 45k vertices, so no LODs or occlusion culling are needed.
+- `Core/GameQuality.cs`: console `quality low|medium|high` (remembered). Low = 180-line render, a third of the snow, every other street lamp light off (LampManager), view distance 70 m (fog hides it). VSync is on.
 - `Core/PerfStats.cs`: the `hud` overlay and console `fps` show FPS, average and worst frame time, main-thread time, draw calls and GC per frame.
 - The editor is much slower than a build, especially with the Scene view open while playing. Judge performance in a build (File > Build Profiles > Development Build).
 
@@ -149,7 +153,9 @@ Crossfades: Start Fade 2.5 s, To Chase 0.5 s, From Chase 3 s, other 1.5 s; Volum
 | ps1 | PS1 look on/off |
 | spawn [glimpse\|deeper\|emerge\|waiting\|shadow\|echo] | force an encounter (no type = random at the nearest spawn point out of view) |
 | chase / despawn / stalker | force a chase / remove him / print his state |
-| reset | reset the scripted first encounter |
+| reset | reset the scripted first encounter (and the "nothing before it" lock) |
+| first [done] | is the first encounter done / unlock everything now |
+| hello / say <text> | play the "say hello" subtitles / show any subtitle line |
 | director [on\|off] | stalker director on/off |
 | stinger | play a random stinger |
 | sanity <0-100> / stamina <0-100> | set them |
@@ -166,4 +172,92 @@ All old F-key shortcuts are gone.
 
 **HUD**: put it on any GameObject. It creates its own overlay canvas showing sanity and stamina bars (a red mark shows the stamina maximum lowered by sanity), the cigarette count, the interaction prompt and messages in the centre of the screen. The console command `hud` toggles a debug overlay with movement mode, speed, step noise, the nearest NoiseListener's level, sanity rate, stamina, smoking phase, PS1 and glitch state, FPS and a short event log. Any script can call `HUD.ShowMessage("text", seconds)` or `HUD.Log("text")`.
 
+**Subtitles** (`UI/Subtitles.cs`): monochrome lines bottom centre above the HUD in the game's pixel font (no portraits or names). Any script: `Subtitles.Say("Hello?", 1.5f); Subtitles.Say("...", 2f, Subtitles.Dim);`. Lines queue and play one after another; `Subtitles.Busy`, `Subtitles.Clear()`. It creates itself when first used; put it on a GameObject to change **Pixel Scale** / **Bottom Offset** / **Fade**.
+
 **Glitch-free stalker**: the PS1 Shadow Person shader writes alpha 0 into the low-res render texture, and PS1 Present draws those pixels clean, with no grain, tearing, colour split, drain, vignette or dither, so he stays a crisp black shape while the screen glitches. That's why PS1Camera turns HDR, MSAA and post-processing off on the world camera, since those would drop the alpha channel. Transparent effects that write alpha 1 (e.g. UI hands in front of him) still cover him normally.
+
+## Builds
+- `Resources/GameAssets.asset` holds the music, stingers, footsteps and `Materials/Snow.mat` for builds
+  (the AutoFill helpers only exist in the editor). It refreshes itself on script reload and before every build;
+  manual: Tools > Don't Say Hello > Refresh Game Assets.
+- The first enabled scene in the build is `AITestScene` (the template SampleScene is disabled).
+- On Linux build for **Linux** (File > Build Profiles > Linux > Switch Platform), not Windows, then run `./"Dont Say Hello.x86_64"`.
+  Player log: `~/.config/unity3d/DefaultCompany/Dont Say Hello/Player.log`.
+- The dev console only exists in the editor and in Development Builds.
+
+## HUD meters
+- `UI/BlockMeter.cs`: icon + frame + blocks, using the art in `Sprites/Resources/Hud` (bar.png 192x32, bar_bloock.png 4x28, icons 32x32).
+  Blocks are 8 px wide (blockWidth, 9-sliced so the bevel stays 1 px): 23 blocks across the 188 px inside, 2 px margin each side. They just switch off/on, no flash or blink (popTime, lowWarning = 0).
+- HUD: bottom-left, stamina below, sanity above, cigarettes text on top. Own canvas, whole-number pixel scale
+  (`HUD.meterScale`, 0 = auto = screen height / 540), `meterMargin` = distance from the corner in art pixels.
+- Stamina greys out while exhausted; blocks above the current max (lowered by low sanity) show as faint ghost blocks.
+- Tweak per meter on the `BlockMeter` component at runtime, or the defaults in `HUD.BuildMeters()`:
+  blockCount, spacing, frameBorder, rightToLeft, roundUp/partialAlpha, lowWarning, popTime, colours.
+
+## Lamp camping (Stalker/LampCamp.cs)
+Standing under one street lamp to regain sanity is risky. The component is added next to the StalkerDirector automatically.
+- 20 s in the same light pool: the lamp starts to buzz and flicker, getting worse. At 35 s it dies for 30 s: no regen,
+  sanity drains 1.5/s in its pool, stinger. Timers are shorter at low sanity (x0.7 at 0 sanity).
+- If the stalker is free (and the director is off cooldown) he stands 8-12 m away at the edge of the dark, out of view.
+  Still in the dead pool 5 s later, or looking at him for 3 s = chase. Walk away = he is gone once you look away.
+- Leaving the light only resets the timer after 10 s outside. Console: `lampcamp`. All values are inspector fields.
+
+## Lamp visuals (World/LampVisuals.cs, Shaders/Resources/PS1Additive.shader)
+Why lamps looked dark: PS1 Lit lights per vertex, and the sidewalks the lamps stand on are boxes with a vertex only at each corner,
+so a 12 m point light in the middle of a face lights nothing you can see. Fix: every lamp gets an additive light pool
+on the ground (raycast down from the light) and a camera-facing glow at the head, tinted by the light colour, faded by fog.
+Added automatically at scene start; they follow the light's intensity (LampCamp flicker, dead lamp = off).
+Sprites: `Resources/Lamp/lamp_pool` and `Resources/Lamp/lamp_glow` when imported, else a generated soft circle.
+
+## City from a donjon map (Editor/City/*)
+Menu **Don't Say Hello > City From Image...** turns a donjon.bin.sh *Fantasy Town* map into a playable scene.
+1. On donjon: make a town, **untick "Label Map"** (labels are filled in, but cleaner without), press **Save Map** (PNG).
+2. In the window: **Import PNG...** (copies it to `Assets/_Game/Maps/Source/`) or pick a PNG already there. A profile
+   `<name>_profile.asset` is created next to it with all settings, so re-imports are one click.
+3. **Analyse**: the colour table is filled with donjon's colours for the detected environment (Grassland, Forest, Arctic,
+   Desert, Mountain, Subterranean). Change a class if something is wrong. The preview shows streets, blocks (white
+   outlines, orange = irregular), wall + towers (red), water, bridges/gate links (cyan), start (green), destination (magenta).
+   Click "START"/"DESTINATION" and then the preview to choose them (default: the two street points farthest apart).
+   "FIRST ENCOUNTER" sets where he stands (yellow dot; default automatic, see below).
+4. **Build Scene** -> `Assets/_Game/Scenes/City_<name>.unity` (asks before overwriting), meshes in `Assets/_Game/Maps/Generated/<name>/`.
+   Batch: `-executeMethod DontSayHello.EditorTools.CityFromImageWindow.BuildFromCommandLine -cityImage Assets/_Game/Maps/Source/x.png`.
+
+What it reads: every Voronoi cell outlined by streets is a block; street centre lines (A* routing for the phone);
+the wall line, its corner towers and gates where streets cross it; the river (donjon paints it over the streets, so
+bridges are added where streets meet on both banks, at most one per `bridgeSpacing`); building shapes; the market "well" (a pocket park now).
+Scale: automatic so a median block is `targetBlockSize` (70 m) across (~2-2.6 m per pixel), or set `metresPerPixel`.
+Streets narrower than `minStreetWidth` are widened by pulling the blocks back.
+
+What it builds (**Modern Vienna**, on by default; off = the old medieval version): asphalt ground, 15 cm sidewalks with curbs,
+Gründerzeit perimeter blocks (4-6 storeys of 3.6 m, tall windows, cornices, mansard roofs with dormers, shop fronts on the
+ground floor (`shopChance`), entrance portals that are doorway spawn points, courtyards and alleys), a few clustered high-rise
+towers (`highRiseChance`, `highRiseClustering`, 10-25 floors) and Gemeindebau slab blocks (`gemeindebauChance`), Beserlparks
+instead of wells (low fence with a gate, bare trees, benches, a park lamp, a small playground, spawn points in the dark corners),
+the river as a real river (dark slowly flowing water via WaterFlow, stone quay walls with railings where streets run along it,
+a footpath at the quay's foot `riverDepth` below the street with steps down every `rampSpacing`, natural sloped banks with
+reeds, stones and bare trees on open ground), bridges, the town wall as a Stadtbahn viaduct (brick arches every `archSpacing`,
+shops in bricked bays, open bays as underpasses and alley spawn points, gates as underpasses, stations at the towers, track,
+masts and wires), street details (parked cars `carDensity`, kiosks, advertising columns, street signs with Viennese-sounding
+names at junctions, bins, bollards, bike racks; no trams) under "Street Props", which QualityDetail hides on Low quality, street lamps every `lampSpacing` (with LightZone, LampVisuals auto-attach), stalker spawn
+points (alley mouths, doorways, building corners), 1-2 cigarette machines, the first encounter, SAFE door at the destination, player, stalker,
+director, NavMesh baker, HUD, snow, phone streets. Style "As Drawn" extrudes donjon's building shapes instead of perimeter blocks.
+Everything is chunked (64 m) per material with MeshColliders; mesh files are split per 256 m region (each ~2 MB).
+**First encounter**: a "First Encounter (drag to move him)" object with the ScriptedEncounter. Automatic spot: a street corner on
+the route start -> office, `encounterRouteMin`-`encounterRouteMax` (30-45%) of the way, ~13 m into the street you turn into, against
+the wall on the inside of the turn, so the corner building hides him until you turn; prefers a park gate and a lamp next to him
+and adds a lamp if none is within 7 m. Seeded; the build log says where and why. Override it with the preview's click mode
+(`firstEncounterPixel`) or drag the object in the scene (lost on rebuild).
+Expect large files for a big city (Small City sample: ~57 MB meshes + 31 MB scene, 1300 lamps); the NavMesh bake at Play takes a moment.
+
+## Cigarette machines (World/CigaretteMachine.cs)
+Wall-mounted Zigarettenautomat. [E] = +20 cigarettes (`packSize`), takes 1.5 s, makes noise 7 (sprinting is 10), one pack (`stock`), then dark.
+Placeholder model + whirr/clunk sound are made in code at Play (an empty GameObject with the component is enough; gizmo shows the box).
+Cities get 1-2 (profile: machinesMin/Max, noMachineChance, machineSpacing 400 m), on a street facade near a corner and a lamp, never within 80 m of the start.
+AI test scene: one on the east face of block (1,1) (rebuild the scene to get it). Player starts with 3, carries up to 40.
+Phone: `PhoneMap.showSeenMachines` (off) draws a small square for machines you have seen. Console: `cigs <n>`, `machines`, `machines tp`.
+
+## Jumpscare FX (Rendering/JumpscareFX.cs)
+Every stinger (`StalkerAI.PlayStinger`: spotted, chase start, lamp camp, GPS ghost) also fires about 1 s of extreme glitch
+(shake, blocks jumping sideways, tearing, ghosting, scanlines) while the brights turn red (black -> red -> light red), fading out.
+The stalker stays clean black. No stinger = no effect. Sliders on the camera's JumpscareFX (added automatically if missing):
+duration, hold, glitch, blocks, red, shake, scanlines. Console: `jumpscare [0-1]`.

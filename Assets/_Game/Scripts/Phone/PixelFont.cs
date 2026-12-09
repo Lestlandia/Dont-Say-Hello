@@ -4,7 +4,7 @@ using UnityEngine;
 namespace DontSayHello
 {
     /// Tiny 3x5 pixel font for drawing text straight into low-res textures (phone screen). Uppercase only.
-    public static class PixelFont
+    public static partial class PixelFont
     {
         public const int GlyphW = 3, GlyphH = 5, Advance = 4;
 
@@ -22,25 +22,34 @@ namespace DontSayHello
             {'Y',"101101010010010"},{'Z',"111001010100111"},
             {':',"000010000010000"},{'.',"000000000000010"},{'-',"000000111000000"},{'%',"101001010100101"},
             {'/',"001001010100100"},{' ',"000000000000000"},{'>',"100010001010100"},{'\'',"010010000000000"},
+            {'?',"110001010000010"},{'!',"010010010000010"},{',',"000000000010100"},
         };
 
         /// Draws text with its top-left corner at (x, yTop) in a W x H pixel buffer (y = 0 is the bottom row).
+        /// Uses the game font (mousetrap, baked: 6 px caps + 2 px descenders); the old 3x5 glyphs only as a fallback.
         public static void Draw(Color32[] px, int w, int h, string text, int x, int yTop, Color32 col)
         {
-            foreach (char raw in text.ToUpperInvariant())
+            foreach (char ch in text)
             {
-                if (glyphs.TryGetValue(raw, out var g))
-                    for (int gy = 0; gy < GlyphH; gy++)
-                        for (int gx = 0; gx < GlyphW; gx++)
-                            if (g[gy * GlyphW + gx] == '1')
-                            {
-                                int px_ = x + gx, py = yTop - gy;
-                                if (px_ >= 0 && py >= 0 && px_ < w && py < h) px[py * w + px_] = col;
-                            }
-                x += Advance;
+                int gw, rows; string g;
+                if (mt.TryGetValue(ch, out var m)) { gw = m.w; rows = MtRows; g = m.bits; }
+                else if (glyphs.TryGetValue(char.ToUpperInvariant(ch), out g)) { gw = GlyphW; rows = GlyphH; }
+                else { x += Advance; continue; }
+                for (int gy = 0; gy < rows; gy++)
+                    for (int gx = 0; gx < gw; gx++)
+                        if (g[gy * gw + gx] == '1')
+                        {
+                            int px_ = x + gx, py = yTop - gy;
+                            if (px_ >= 0 && py >= 0 && px_ < w && py < h) px[py * w + px_] = col;
+                        }
+                x += gw + 1;
             }
         }
 
-        public static int Width(string text) => text.Length * Advance - 1;
+        public static bool Has(char ch) => mt.ContainsKey(ch);
+
+        static int CharW(char ch) => mt.TryGetValue(ch, out var m) ? m.w : GlyphW;
+        public static int Width(string text) { int x = 0; foreach (char ch in text) x += CharW(ch) + 1; return Mathf.Max(0, x - 1); }
+
     }
 }

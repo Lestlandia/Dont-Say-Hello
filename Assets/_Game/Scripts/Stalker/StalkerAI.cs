@@ -5,7 +5,7 @@ using UnityEngine.Events;
 namespace DontSayHello
 {
     public enum StalkerState { Dormant, Frozen, FollowUnseen, Chase, Lost, Caught, Waiting, Shadowing }
-    public enum EncounterType { None, Scripted, Glimpse, Deeper, Crossing, Behind, Emerge, WaitAhead, Shadow, Echo }
+    public enum EncounterType { None, Scripted, Glimpse, Deeper, Crossing, Behind, Emerge, WaitAhead, Shadow, Echo, LampCamp }
 
     /// The stalker's brain. Put it on the shadow person (next to StalkerBillboard). Uses a NavMeshAgent
     /// (added automatically) so he never walks through buildings; the scene needs a NavMesh
@@ -141,6 +141,7 @@ namespace DontSayHello
 
         public StalkerState State { get; private set; } = StalkerState.Dormant;
         public EncounterType Encounter { get; private set; }
+        public bool EverSeen => everSeen;
         public bool IsSeen { get; private set; }
         public float DistanceToPlayer { get; private set; }
         public bool Active => State != StalkerState.Dormant;
@@ -165,6 +166,8 @@ namespace DontSayHello
 #if UNITY_EDITOR
             AutoFillStingers();
 #endif
+            if (GameAssets.Empty(stingers) && GameAssets.Get() != null && !GameAssets.Empty(GameAssets.Get().stingers))
+                stingers = GameAssets.Get().stingers;   // builds
             look = GetComponent<StalkerBillboard>();
             stingerSrc = gameObject.AddComponent<AudioSource>();
             stingerSrc.playOnAwake = false; stingerSrc.spatialBlend = 0f;
@@ -176,12 +179,39 @@ namespace DontSayHello
                 if (footstepsBehind == null || footstepsBehind.Length == 0) footstepsBehind = new[] { StalkerAudio.MakeStep(1), StalkerAudio.MakeStep(2) };
             }
             look.SetVisible(false);
+            // no hitches on his first appearance: audio decoded now, not on the first stinger
+            AudioPrewarm.Load(stingers);
+            AudioPrewarm.Load(footstepsBehind);
         }
 
         void Start()
         {
             var p = PlayerController.Instance;
             if (p != null) { playerStart = p.transform.position; playerStartRot = p.transform.rotation; }
+            Agent().enabled = false;          // create the NavMeshAgent now instead of on the first spawn
+            StartCoroutine(PrewarmLook());
+        }
+
+        /// Renders him once into a tiny offscreen texture at load, so the GPU builds his shader's pipeline now
+        /// instead of stalling the frame he first appears (alley glimpse, jumpscare).
+        System.Collections.IEnumerator PrewarmLook()
+        {
+            yield return null;   // the billboard builds its quad in Start
+            var main = Camera.main;
+            if (main == null || look == null || Active) yield break;
+            var go = new GameObject("Stalker prewarm camera");
+            var cam = go.AddComponent<Camera>();
+            cam.CopyFrom(main);
+            var rt = new RenderTexture(16, 16, 24, RenderTextureFormat.ARGB32);
+            cam.targetTexture = rt;
+            go.transform.position = transform.position + transform.forward * 3f + Vector3.up * 1.2f;
+            go.transform.LookAt(transform.position + Vector3.up * 1f);
+            look.SetVisible(true);
+            cam.Render();
+            if (!Active) look.SetVisible(false);
+            cam.targetTexture = null;
+            Destroy(go);
+            rt.Release(); Destroy(rt);
         }
 
         void OnDestroy() { if (Instance == this) Instance = null; }
@@ -189,45 +219,50 @@ namespace DontSayHello
         // ================================================================ public API (director / scripted)
 
         /// Appear at a spot and stand still (Glimpse, Deeper, Scripted corner).
-        public void BeginFrozen(Vector3 position, EncounterType type)
+        public bool BeginFrozen(Vector3 position, EncounterType type)
         {
-            Spawn(position, type);
+            if (!Spawn(position, type)) return false;
             SetState(StalkerState.Frozen);
+            return true;
         }
 
         /// Appear and follow unseen (Behind).
-        public void BeginFollow(Vector3 position, EncounterType type)
+        public bool BeginFollow(Vector3 position, EncounterType type)
         {
-            Spawn(position, type);
+            if (!Spawn(position, type)) return false;
             SetState(StalkerState.FollowUnseen);
+            return true;
         }
 
         /// Appear and walk to a point, ignoring the player (Crossing), then vanish. If `thenFreeze`, stand there instead (Emerge).
-        public void BeginWalk(Vector3 from, Vector3 to, EncounterType type, bool thenFreeze, float proximityChase = 0f)
+        public bool BeginWalk(Vector3 from, Vector3 to, EncounterType type, bool thenFreeze, float proximityChase = 0f)
         {
-            Spawn(from, type);
+            if (!Spawn(from, type)) return false;
             SetState(StalkerState.Frozen);
             moveTarget = to; hasMoveTarget = true;
             freezeAfterWalk = thenFreeze;
             chaseOnProximity = proximityChase > 0f; proximityTrigger = proximityChase;
+            return true;
         }
         bool freezeAfterWalk;
 
         /// Stand in the middle of the street ahead of you (Waiting ahead).
-        public void BeginWaiting(Vector3 position)
+        public bool BeginWaiting(Vector3 position)
         {
-            Spawn(position, EncounterType.WaitAhead);
+            if (!Spawn(position, EncounterType.WaitAhead)) return false;
             SetState(StalkerState.Waiting);
+            return true;
         }
 
         /// Walk along the other side of the street (line a-b = the street's centre line).
-        public void BeginShadow(Vector3 position, Vector3 streetA, Vector3 streetB)
+        public bool BeginShadow(Vector3 position, Vector3 streetA, Vector3 streetB)
         {
-            Spawn(position, EncounterType.Shadow);
+            if (!Spawn(position, EncounterType.Shadow)) return false;
             shadowA = streetA; shadowB = streetB;
             shadowDuration = Random.Range(shadowMinDuration, shadowMaxDuration);
             shadowLeaving = false; shadowLeaveTimer = 0f;
             SetState(StalkerState.Shadowing);
+            return true;
         }
         Vector3 shadowA, shadowB, shadowLeaveDir; float shadowDuration, shadowLeaveTimer; bool shadowLeaving;
 
@@ -240,8 +275,11 @@ namespace DontSayHello
             {
                 var p = PlayerController.Instance;
                 if (p == null) return;
-                Vector3 behind = p.transform.position - p.transform.forward * 20f;
-                Spawn(SampleNav(behind, p.transform.position), EncounterType.Behind);
+                // behind you, out of view; never at your own position (the old fallback put him on top of you)
+                bool ok = false;
+                foreach (float dist in new[] { 20f, 28f, 36f, 14f })
+                    if (Spawn(p.transform.position - p.transform.forward * dist, EncounterType.Behind)) { ok = true; break; }
+                if (!ok) return;
             }
             StartChase();
         }
@@ -276,6 +314,7 @@ namespace DontSayHello
             if (justSeen && !spottedThisEncounter && State != StalkerState.Chase)
             {
                 spottedThisEncounter = true;
+                GameStats.sightings++;
                 // the very first time you ever see him (standing still) is silent; the first chase start still gets one
                 if (!everSpottedGlobal) everSpottedGlobal = true;
                 else if (stingerOnSpotted && (Encounter != EncounterType.Shadow || shadowStingerOnSight)) PlayStinger();
@@ -448,6 +487,7 @@ namespace DontSayHello
         void StartChase()
         {
             SetState(StalkerState.Chase);
+            GameStats.chases++;
             unseenTimer = 0f; losRolled = false;
             hasMoveTarget = false;
             if (stingerOnChaseStart && Time.time - lastStingerTime > 2f) PlayStinger();
@@ -466,6 +506,7 @@ namespace DontSayHello
         void Caught(PlayerController player)
         {
             SetState(StalkerState.Caught);
+            if (GameSession.Active) { onCaught?.Invoke(); GameSession.Instance.Die(); return; }   // generated town: death + game over
             var sanity = player.GetComponent<Sanity>();
             if (sanity != null) sanity.Add(-caughtSanityLoss);
             HUD.ShowMessage(caughtMessage, 3f);
@@ -478,19 +519,47 @@ namespace DontSayHello
 
         // ================================================================ helpers
 
-        void Spawn(Vector3 position, EncounterType type)
+        [Header("Spawn guard")]
+        [Tooltip("He never appears closer than this to you (any encounter). Lamp camping uses 8 m.")]
+        public float minSpawnDistance = 10f;
+        /// Last placement the guard refused, with the reason (debug overlay).
+        public static string LastRejected { get; private set; } = "";
+
+        /// The one check every placement goes through: on the NavMesh, far enough from you, and not in your view
+        /// right now (frustum + line of sight to his head/feet). Fails = no spawn (never a fallback near you).
+        public bool ValidSpawn(ref Vector3 position, EncounterType type, out string why)
         {
+            why = "";
+            if (NavMesh.SamplePosition(position, out var hit, 2f, NavMesh.AllAreas)) position = hit.position;
+            else { why = "no NavMesh"; return false; }
+            var p = PlayerController.Instance;
+            if (p == null) return true;
+            float min = type == EncounterType.LampCamp ? 8f : minSpawnDistance;
+            Vector3 d = position - p.transform.position; d.y = 0f;
+            if (d.magnitude < min) { why = $"too close ({d.magnitude:0.0} m < {min:0} m)"; return false; }
+            // the scripted corner checks its own hiding spot (and is placed at scene start)
+            if (type != EncounterType.Scripted && CanPlayerSee(position)) { why = $"in your view ({d.magnitude:0} m)"; return false; }
+            return true;
+        }
+
+        bool Spawn(Vector3 position, EncounterType type)
+        {
+            if (!ValidSpawn(ref position, type, out string why))
+            {
+                LastRejected = $"{type} at {position:F0}: {why}";
+                Debug.Log($"[StalkerAI] Spawn refused: {LastRejected}");
+                return false;
+            }
             Encounter = type;
             spottedThisEncounter = false; everSeen = false; prevSeen = false; seenFor = 0f;
             seenTimer = 0f; unseenTimer = 0f;
             hasMoveTarget = false; chaseOnProximity = false;
             var a = Agent();
             a.enabled = true;
-            if (NavMesh.SamplePosition(position, out var hit, 2f, NavMesh.AllAreas)) position = hit.position;
-            else Debug.LogWarning($"[StalkerAI] {type}: no NavMesh near {position}, placing him there anyway.");
             if (!a.Warp(position)) transform.position = position;
             look.ResetMotion();
             look.SetVisible(true);
+            return true;
         }
 
         void SetState(StalkerState s)
@@ -542,6 +611,7 @@ namespace DontSayHello
             lastStingerIndex = i; lastStingerTime = Time.time;
             if (stingers[i] == null) return;
             stingerSrc.PlayOneShot(stingers[i], stingerVolume);
+            JumpscareFX.Trigger();   // every stinger comes with the red jumpscare hit
             HUD.Log("Stinger: " + stingers[i].name);
         }
 
