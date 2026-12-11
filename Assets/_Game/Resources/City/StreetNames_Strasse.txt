@@ -1,0 +1,862 @@
+Abraham-a-Sancta-Clara-Straße
+Ada-Lovelace-Straße
+Adalbert-Stifter-Straße
+Aderklaaer Straße
+Aignerstraße
+Akademiestraße
+Alberner Hafenzufahrtsstraße
+Alberner Straße
+Alfred-Adler-Straße
+Alfred-Nobel-Straße
+Alliiertenstraße
+Alois-Behr-Straße
+Alpengartenstraße
+Alsegger Straße
+Alser Straße
+Alserbachstraße
+Altdorferstraße
+Alte Laaer Straße
+Alte Straße
+Altebergenstraße
+Althanstraße
+Altmannsdorfer Straße
+Amalienstraße
+Amerlingstraße
+Amtsstraße
+Amundsenstraße
+An der Pogrelzstraße
+Andreas-Hofer-Straße
+Andreas-Lechner-Straße
+Angerer Straße
+Angyalföldstraße
+Anton-Baumgartner-Straße
+Anzengruberstraße
+Arakawastraße
+Arbeiterstrandbadstraße
+Argentinierstraße
+Argonautenstraße
+Arminenstraße
+Arndtstraße
+Arnezhoferstraße
+Arsenalstraße
+Artariastraße
+Aspangstraße
+Aspernstraße
+Atzgersdorfer Straße
+Auer-Welsbach-Straße
+Auerspergstraße
+August-Sigl-Straße
+Augustinerstraße
+Auhofstraße
+Aumühlstraße
+Ausstellungsstraße
+Autofabrikstraße
+Autokaderstraße
+Avedikstraße
+Awarenstraße
+Babenbergerstraße
+Bahnhofstraße
+Bahnstraße
+Baumannstraße
+Baumgartenstraße
+Beethovenstraße
+Bellariastraße
+Bellevuestraße
+Bentheimstraße
+Benyastraße
+Bernoullistraße
+Bessemerstraße
+Bettelheimstraße
+Biberstraße
+Billrothstraße
+Birostraße
+Bitterlichstraße
+Blaasstraße
+Bleibtreustraße
+Bleichsteinerstraße
+Bockkellerstraße
+Boschstraße
+Brehmstraße
+Breitenfurter Straße
+Breitenleer Straße
+Breitenseer Straße
+Bruckhaufner Hauptstraße
+Brucknerstraße
+Brunner Straße
+Bräunerstraße
+Brünner Straße
+Buchbergstraße
+Bugstraße
+Bäckerstraße
+Böckingstraße
+Böcklinstraße
+Bösendorferstraße
+Canettistraße
+Canevalestraße
+Cankarstraße
+Carl-Appel-Straße
+Carl-von-Linde-Straße
+Cassinonestraße
+Cherubinistraße
+Chimanistraße
+Christine-Touaillon-Straße
+Clemens-Holzmeister-Straße
+Computerstraße
+Cothmannstraße
+Cottagestraße
+Cranachstraße
+Csardastraße
+Cumberlandstraße
+Czeikestraße
+Daffingerstraße
+Dammstraße
+Dampfschiffstraße
+Dampierrestraße
+Defreggerstraße
+Deindorfstraße
+Delugstraße
+Deutschordenstraße
+Deutschstraße
+Dionysius-Andrassy-Straße
+Dirnelstraße
+Donau-City-Straße
+Donaueschingenstraße
+Donaufelder Straße
+Donaustadtstraße
+Donaustraße
+Donauturmstraße
+Dopschstraße
+Dornbacher Straße
+Dr.-Heckmann-Straße
+Dr.-Heinrich-Maier-Straße
+Dr.-Nekowitsch-Straße
+Dr.-Schober-Straße
+Dr.-Skala-Straße
+Draschestraße
+Dreherstraße
+Dresdner Straße
+Dreyhausenstraße
+Dumbastraße
+Durchlaufstraße
+Dänenstraße
+Döblerhofstraße
+Döblinger Hauptstraße
+Dörfelstraße
+Dürrnbacherstraße
+Dürwaringstraße
+Düsseldorfstraße
+Ebendorferstraße
+Edelsinnstraße
+Edenstraße
+Edi-Finger-Straße
+Edisonstraße
+Edith-Piaf-Straße
+Eichelhofstraße
+Eichenstraße
+Einfahrtstraße
+Eipeldauer Straße
+Eisenbahnstraße
+Eisteichstraße
+Eiswerkstraße
+Elisabethstraße
+Elisenstraße
+Ella-Lingens-Straße
+Endresstraße
+Enenkelstraße
+Engerthstraße
+Erdbergstraße
+Erlaaer Straße
+Erlafstraße
+Erzherzog-Karl-Straße
+Etrichstraße
+Exelbergstraße
+Eßlinger Hauptstraße
+Fabianistraße
+Fabiganstraße
+Falkestraße
+Favoritenstraße
+Feistmantelstraße
+Felberstraße
+Felderstraße
+Felix-Dahn-Straße
+Felix-Mottl-Straße
+Felix-Slavik-Straße
+Ferdinand-Löwe-Straße
+Ferdinandstraße
+Feuerbachstraße
+Fickeysstraße
+Filmteichstraße
+Finsterbuschstraße
+Florian-Hedorfer-Straße
+Floridsdorfer Hauptstraße
+Flugfeldstraße
+Flurschützstraße
+Fontanastraße
+Forstschulstraße
+Franklinstraße
+Franz-Grill-Straße
+Franz-Koci-Straße
+Franz-Loidl-Straße
+Franz-Schubert-Straße
+Franz-Sebek-Straße
+Franzensbrückenstraße
+Frauenfelderstraße
+Freudenauer Hafenstraße
+Friedensstraße
+Friederike-Mayröcker-Straße
+Friedhofstraße
+Friedrich-Hillegeist-Straße
+Friedrich-Manhart-Straße
+Friedrichstraße
+Friedstraße
+Fruethstraße
+Fuchsröhrenstraße
+Fultonstraße
+Fürst-Liechtenstein-Straße
+Fürstenhoferstraße
+Gallitzinstraße
+Gartenheimstraße
+Gaswerkstraße
+Gatterederstraße
+Gaßmannstraße
+Geiereckstraße
+Geiselbergstraße
+Genossenschaftsstraße
+Georg-Bilgeri-Straße
+Georgistraße
+Gerasdorfer Straße
+Gerhard-Bronner-Straße
+Gersthofer Straße
+Gerstnerstraße
+Gertrude-Fröhlich-Sandner-Straße
+Gewerbeparkstraße
+Geystraße
+Ghegastraße
+Gleichsaustraße
+Glossystraße
+Gmarchhaufenstraße
+Gmündstraße
+Goldschlagstraße
+Gorskistraße
+Graffitistraße
+Gratian-Marx-Straße
+Gredlerstraße
+Gregor-Mendel-Straße
+Grenzackerstraße
+Grenzstraße
+Griegstraße
+Grillparzerstraße
+Grinzinger Straße
+Grohmannstraße
+Grossmannstraße
+Groß-Enzersdorfer Straße
+Großbauerstraße
+Große-Bucht-Straße
+Großfeldstraße
+Großmarktstraße
+Gruntzelstraße
+Gräfin-Zichy-Straße
+Grünbergstraße
+Gudrunstraße
+Gumpendorfer Straße
+Gumplowiczstraße
+Gunoldstraße
+Guntherstraße
+Gußhausstraße
+Gußriegelstraße
+Gymnasiumstraße
+Gärtnerstraße
+Güpferlingstraße
+Gütenbachstraße
+Hackinger Straße
+Haeckelstraße
+Hafenzufahrtsstraße
+Hagenbrunner Straße
+Haidestraße
+Hainburger Straße
+Halban-Kurz-Straße
+Hamburgerstraße
+Hameaustraße
+Hannbaumstraße
+Hansenstraße
+Harkortstraße
+Hartäckerstraße
+Haselbrunnerstraße
+Hasenauerstraße
+Hasenöhrlstraße
+Hasibederstraße
+Hasnerstraße
+Haubenbiglstraße
+Haugerstraße
+Haulerstraße
+Hauptstraße
+Hausfeldstraße
+Haussteinstraße
+Heeresmuseumstraße
+Heiderichstraße
+Heidestraße
+Heigerleinstraße
+Heiligenstädter Straße
+Heimstättenstraße
+Heinestraße
+Heinrich-Collin-Straße
+Heizwerkstraße
+Helferstorferstraße
+Hellingstraße
+Hellwagstraße
+Henslerstraße
+Herbeckstraße
+Herbststraße
+Hermann-Bahr-Straße
+Hermann-Gebauer-Straße
+Hermesstraße
+Hernalser Hauptstraße
+Hernstorferstraße
+Hertha-Firnberg-Straße
+Herzmanskystraße
+Hetzendorfer Straße
+Heuberggstättenstraße
+Hietzinger Hauptstraße
+Hillerstraße
+Himberger Straße
+Himmelstraße
+Hintere Liesingbachstraße
+Hintere Zollamtsstraße
+Hintzerstraße
+Hirschstettner Straße
+Hochfeldstraße
+Hochstraße
+Hofjagdstraße
+Hofjägerstraße
+Hohenbergstraße
+Hollandstraße
+Holubstraße
+Holzhackerstraße
+Holzknechtstraße
+Hungerbergstraße
+Hungereckstraße
+Höhenstraße
+Hühnersteigstraße
+Hüttelbergstraße
+Hütteldorfer Straße
+Ibachstraße
+Ibsenstraße
+Ignaz-Köck-Straße
+Illnerstraße
+Ilse-Arlt-Straße
+Ilse-Buck-Straße
+Industriestraße
+Innovationsstraße
+Innstraße
+Invalidenstraße
+Inzersdorfer Straße
+Jakob-Gremdlinger-Straße
+Jakob-Sommerbauer-Straße
+Jakov-Lind-Straße
+Jasomirgottstraße
+Jaunerstraße
+Jedlersdorfer Straße
+Jedleseer Straße
+Jedletzbergerstraße
+Jochen-Rindt-Straße
+Johann-Staud-Straße
+Johann-Weber-Straße
+Johnstraße
+Josef-Brazdovics-Straße
+Josef-Flandorfer-Straße
+Josef-Prangl-Straße
+Josef-Prokop-Straße
+Josef-Ressel-Straße
+Josef-Schlesinger-Straße
+Josefstädter Straße
+Joseph-Haydn-Straße
+Julius-Ficker-Straße
+Jungmaisstraße
+Jungstraße
+Jägerstraße
+Jägerstätterstraße
+Jörgerstraße
+Kafkastraße
+Kahlenberger Straße
+Kaiser-Ebersdorfer Straße
+Kaiser-Franz-Josef-Straße
+Kaisermühlenstraße
+Kaiserstraße
+Kaistraße
+Kalksburger Straße
+Kalmanstraße
+Kaltenleutgebner Straße
+Kampfstraße
+Kampstraße
+Kanalstraße
+Karl-Bekehrty-Straße
+Karl-Heinz-Straße
+Karl-Lothringer-Straße
+Karl-Meißl-Straße
+Karl-Popper-Straße
+Karl-Schäfer-Straße
+Karthäuserstraße
+Katsushikastraße
+Kaudersstraße
+Kaulbachstraße
+Keilstraße
+Kelsenstraße
+Kendlerstraße
+Kernstraße
+Khevenhüllerstraße
+Klausenburger Straße
+Klederinger Straße
+Kleine-Bucht-Straße
+Klingerstraße
+Kloepferstraße
+Klosterneuburger Straße
+Knödelhüttenstraße
+Koloniestraße
+Kolpingstraße
+Koppstraße
+Krakauer Straße
+Kramer-Glöckner-Straße
+Kratochwjlestraße
+Krottenbachstraße
+Krugerstraße
+Kuchelauer Hafenstraße
+Kundratstraße
+Kurbadstraße
+Kärntner Straße
+Körberstraße
+Laaer-Berg-Straße
+Laaer-Wald-Straße
+Lainzer Straße
+Lainzerbachstraße
+Lamezanstraße
+Landesgerichtsstraße
+Landstraßer Hauptstraße
+Landwehrstraße
+Langenzersdorfer Straße
+Langobardenstraße
+Lannerstraße
+Lannesstraße
+Lassallestraße
+Lastenstraße
+Lavaterstraße
+Laxenburger Straße
+Laziusstraße
+Lebereckstraße
+Leberstraße
+Lechnerstraße
+Lehenstraße
+Leipziger Straße
+Leithastraße
+Lembergstraße
+Leonard-Bernstein-Straße
+Leopold-Böhm-Straße
+Leopold-Kohr-Straße
+Leopoldauer Straße
+Leopoldine-Padaurek-Straße
+Leopoldsdorfer Straße
+Lerchenfelder Straße
+Leyserstraße
+Leystraße
+Lichtblaustraße
+Liebenstraße
+Liebhartstalstraße
+Liechtensteinstraße
+Lieglerstraße
+Liesingbachstraße
+Lilly-Dillenz-Straße
+Linzer Straße
+Lisztstraße
+Litfaßstraße
+Lobaustraße
+Lobgrundstraße
+Lohengrinstraße
+Loiblstraße
+Lorenz-Reiter-Straße
+Lorenz-Stein-Straße
+Lorystraße
+Lothringerstraße
+Loudonstraße
+Lusthausstraße
+Löwelstraße
+Löwensteinstraße
+Macholdastraße
+Machstraße
+Maderspergerstraße
+Maderstraße
+Magdalenenstraße
+Magdeburgstraße
+Mahlerstraße
+Mannswörther Straße
+Marc-Aurel-Straße
+Marchfeldstraße
+Margaretenstraße
+Margetinstraße
+Maria-Lassnig-Straße
+Maria-Theresien-Straße
+Maria-Tusch-Straße
+Mariabrunner Straße
+Mariahilfer Straße
+Markgraf-Rüdiger-Straße
+Markomannenstraße
+Martinstraße
+Marx-Meidlinger Straße
+Matthäus-Jiszda-Straße
+Mattiellistraße
+Matzingerstraße
+Mauerbachstraße
+Max-Emanuel-Straße
+Maxingstraße
+Mayerweckstraße
+Meichlstraße
+Meidlinger Hauptstraße
+Meiereistraße
+Meiselstraße
+Mela-Köhler-Straße
+Meldemannstraße
+Menzelstraße
+Messestraße
+Michaelerstraße
+Migerkastraße
+Minciostraße
+Missindorfstraße
+Mittelstraße
+Mittlere Straße
+Modecenterstraße
+Molkereistraße
+Mondsteinstraße
+Montleartstraße
+Murrstraße
+Museumstraße
+Mylius-Bluntschli-Straße
+Märzstraße
+Mühlbergstraße
+Mühlstraße
+Mühlwasserstraße
+Müller-Guttenbrunn-Straße
+Münchenstraße
+Münichreiterstraße
+Naderstraße
+Neubergenstraße
+Neugebäudestraße
+Neugrabenstraße
+Neuhaufenstraße
+Neulerchenfelder Straße
+Neuwaldegger Straße
+Niederhofstraße
+Niedermoserstraße
+Niederpointenstraße
+Niklas-Eslarn-Straße
+Nordbahnstraße
+Nordbergstraße
+Nordpolstraße
+Nordportalstraße
+Nordwestbahnstraße
+Nottebohmstraße
+Nußdorfer Straße
+Nördliche Randstraße
+Oberdorfstraße
+Obere Augartenstraße
+Obere Donaustraße
+Obere Weißgerberstraße
+Oberlaaer Straße
+Obermüllnerstraße
+Oberwiedenstraße
+Oeverseestraße
+Oskar-Grissemann-Straße
+Oskar-Simony-Straße
+Ostbahnbegleitstraße
+Ostrandstraße
+Oswald-Redlich-Straße
+Ottakringer Straße
+Otto-Preminger-Straße
+Otto-Probst-Straße
+Pacassistraße
+Pallenbergstraße
+Pappelstraße
+Paragonstraße
+Pasettistraße
+Pastorstraße
+Paukerwerkstraße
+Penzinger Straße
+Per-Albin-Hansson-Straße
+Perchtoldsdorfer Straße
+Percostraße
+Perfektastraße
+Perspektivstraße
+Peter-Berner-Straße
+Peter-Jordan-Straße
+Peuckerstraße
+Pfarrwiesenstraße
+Philharmonikerstraße
+Pirkebnerstraße
+Plankenmaisstraße
+Pogrelzstraße
+Polgarstraße
+Polletstraße
+Porschestraße
+Pottendorfer Straße
+Prager Straße
+Praterstraße
+Prinz-Eugen-Straße
+Prochstraße
+Promenadenstraße
+Promenadestraße
+Pöchlarnstraße
+Pötzleinsdorfer Straße
+Quadenstraße
+Quellenstraße
+Rabensburger Straße
+Radetzkystraße
+Radingerstraße
+Raffineriestraße
+Raimannstraße
+Rathausstraße
+Rathstraße
+Rauscherstraße
+Ravelinstraße
+Raxstraße
+Reichsratsstraße
+Reinprechtsdorfer Straße
+Reischachstraße
+Reisnerstraße
+Rembrandtstraße
+Remystraße
+Rennbahnstraße
+Reumannstraße
+Richard-Strauss-Straße
+Richthausenstraße
+Riedstraße
+Rieplstraße
+Rinnböckstraße
+Rodauner Straße
+Rohrbacherstraße
+Rosenackerstraße
+Rosenbergstraße
+Rosenbursenstraße
+Rosenhügelstraße
+Rotenturmstraße
+Roterdstraße
+Rothenburgstraße
+Rottstraße
+Rudolf-Henke-Straße
+Rudolf-Virchow-Straße
+Rueberstraße
+Rugierstraße
+Rußbergstraße
+Sabine-Oberhauser-Straße
+Sahulkastraße
+Salisstraße
+Salmannsdorfer Straße
+Salmhoferstraße
+Saltenstraße
+Salzachstraße
+Sanatoriumstraße
+Sandthalenstraße
+Sanettystraße
+Santifallerstraße
+Savoyenstraße
+Schachnerstraße
+Schafflerhofstraße
+Schallautzerstraße
+Schanzstraße
+Scheffelstraße
+Scheibenbergstraße
+Scheidlstraße
+Schemmerlstraße
+Schenkenstraße
+Schererstraße
+Scheunenstraße
+Schiffmühlenstraße
+Schillingstraße
+Schlachthammerstraße
+Schlechtastraße
+Schleusenstraße
+Schloßgartenstraße
+Schloßhofer Straße
+Schopenhauerstraße
+Schottenaustraße
+Schrotzbergstraße
+Schuchardtstraße
+Schulerstraße
+Schwarzenbergstraße
+Schwarzenhaidestraße
+Schwarzspanierstraße
+Schweglerstraße
+Schweizer-Garten-Straße
+Schweizertalstraße
+Schönbachstraße
+Schönbrunner Schloßstraße
+Schönbrunner Straße
+Schönburgstraße
+Schöpsstraße
+Schüttaustraße
+Schüttelstraße
+Sechshauser Straße
+Seckendorfstraße
+Seestadtstraße
+Segnerstraße
+Seifertstraße
+Seitenhafenstraße
+Semperstraße
+Senderstraße
+Seyringer Straße
+Shuttleworthstraße
+Sibeliusstraße
+Siebeckstraße
+Siebenbürgerstraße
+Siebenhirtenstraße
+Siedlungsstraße
+Siemensstraße
+Sieveringer Straße
+Sillerstraße
+Simmeringer Hauptstraße
+Singerstraße
+Skraupstraße
+Slamastraße
+Sofie-Lazarsfeld-Straße
+Sofienalpenstraße
+Spargelfeldstraße
+Speditionsstraße
+Speisinger Straße
+Spiegelgrundstraße
+Spohrstraße
+Sportklubstraße
+St.-Gotthard-Straße
+Stadlauer Straße
+Stammersdorfer Straße
+Stammhausstraße
+Staribacherstraße
+Steinbruchstraße
+Stephanie-Endres-Straße
+Sternwartestraße
+Straßgschwandtnerstraße
+Strebersdorfer Straße
+Stromstraße
+Stutterheimstraße
+Stuwerstraße
+Sverigestraße
+Svetelskystraße
+Symphonikerstraße
+Südportalstraße
+Südrandstraße
+Süßenbrunner Hauptstraße
+Süßenbrunner Straße
+Taborstraße
+Taglieberstraße
+Technikerstraße
+Technologiestraße
+Tegetthoffstraße
+Teinfaltstraße
+Tenschertstraße
+Teuffenbachstraße
+Thaliastraße
+Theodor-Kramer-Straße
+Thugutstraße
+Thürnlhofstraße
+Tiergartenstraße
+Tietzestraße
+Tilakstraße
+Tilgnerstraße
+Tinterstraße
+Tokiostraße
+Tomaschekstraße
+Trabrennstraße
+Trambauerstraße
+Treitlstraße
+Trennstraße
+Treustraße
+Triester Straße
+Trinkhausstraße
+Troststraße
+Trunnerstraße
+Türkenschanzstraße
+Türkenstraße
+Uhligstraße
+Ullmannstraße
+Ulmenstraße
+Universitätsstraße
+Universumstraße
+Unter-Laaer Straße
+Unter-Meidlinger Straße
+Untere Augartenstraße
+Untere Donaustraße
+Untere Kaistraße
+Untere Weißgerberstraße
+Uraniastraße
+Versorgungsheimstraße
+Viktor-Kaplan-Straße
+Vivariumstraße
+Volkertstraße
+Volksgartenstraße
+Voltelinistraße
+Vordere Zollamtsstraße
+Vorgartenstraße
+Vorlaufstraße
+Vösendorfer Straße
+Wachaustraße
+Wagramer Straße
+Waidhausenstraße
+Walcherstraße
+Waldheimstraße
+Waldsteingartenstraße
+Waldvogelstraße
+Wallensteinstraße
+Wallnerstraße
+Wallrißstraße
+Warneckestraße
+Wehlistraße
+Wehrbrücklstraße
+Weibelstraße
+Weidelstraße
+Weimarer Straße
+Weiskirchnerstraße
+Weißenböckstraße
+Werfelstraße
+Wernhardtstraße
+Weschelstraße
+Westbahnstraße
+Wexstraße
+Wiedner Hauptstraße
+Wiegelestraße
+Wienerbergstraße
+Wientalstraße
+Wiesingerstraße
+Wiethestraße
+Wildpretstraße
+Wilhelm-Dachauer-Straße
+Wilhelm-Otto-Straße
+Wilhelminenstraße
+Wilhelmstraße
+Winarskystraße
+Winckelmannstraße
+Windschutzstraße
+Windtenstraße
+Winkeläckerstraße
+Wintzingerodestraße
+Winzerstraße
+Wipplingerstraße
+Wirerstraße
+Wittelsbachstraße
+Wittgensteinstraße
+Wlassakstraße
+Wohlmutstraße
+Wohnparkstraße
+Wolfgang-Mühlwanger-Straße
+Wolkersbergenstraße
+Wopenkastraße
+Worellstraße
+Wulzendorfstraße
+Wurmbstraße
+Währinger Straße
+Würtzlerstraße
+Ybbsstraße
+Zahnradbahnstraße
+Zangerlestraße
+Zennerstraße
+Ziegelhofstraße
+Zippererstraße
+Zufahrtsstraße
+Zwinzstraße
+Zöchbauerstraße
+Ödenburger Straße
+Überfuhrstraße

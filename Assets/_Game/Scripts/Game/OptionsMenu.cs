@@ -30,9 +30,10 @@ namespace DontSayHello
             Row(300, $"Volume  {Mathf.RoundToInt(GameSettings.Volume * 100)}%", d => GameSettings.Volume = Mathf.Clamp01(Mathf.Round((GameSettings.Volume + d * 0.1f) * 10f) / 10f));
             Row(350, $"Mouse sensitivity  {GameSettings.Sensitivity:0.0}x", d => GameSettings.Sensitivity = Mathf.Clamp(Mathf.Round((GameSettings.Sensitivity + d * 0.1f) * 10f) / 10f, 0.2f, 3f));
             Row(400, $"Quality  {GameQuality.Current}", d => GameQuality.Apply((GameQuality.Level)(((int)GameQuality.Current + d + 3) % 3)));
-            if (MenuGUI.Item(460, "Display")) { display = true; MenuGUI.ResetNav(); }
-            if (MenuGUI.Item(520, "Controls")) { controls = true; MenuGUI.ResetNav(); }
-            if (MenuGUI.Item(580, "Back")) { GameSettings.Save(); MenuGUI.ResetNav(); return true; }
+            Row(450, $"Developer console  {(DevConsole.Enabled ? $"on ({Controls.KeyName(Controls.Act.Console)})" : "off")}", d => DevConsole.Enabled = !DevConsole.Enabled);
+            if (MenuGUI.Item(510, "Display")) { display = true; MenuGUI.ResetNav(); }
+            if (MenuGUI.Item(570, "Controls")) { controls = true; MenuGUI.ResetNav(); }
+            if (MenuGUI.Item(630, "Back")) { GameSettings.Save(); MenuGUI.ResetNav(); return true; }
             return false;
         }
 
@@ -62,7 +63,7 @@ namespace DontSayHello
         /// Click an entry, press the new key (Esc cancels). A key already in use is swapped with it.
         static void ControlsPage()
         {
-            float u = MenuGUI.U, w = 560f * u, h = 32f * u, x = (Screen.width - w) * 0.5f, y0 = 235f, step = 31f;
+            float u = MenuGUI.U, w = 560f * u, h = 26f * u, x = (Screen.width - w) * 0.5f, y0 = 225f, step = 26f;   // 12 entries + Esc (+ ^ in dev builds) fit above Reset / Back (Back ends at 711 of 720)
             var st = new GUIStyle(MenuGUI.Button) { fontSize = Mathf.RoundToInt(22 * u) };
             var label = new GUIStyle(st) { alignment = TextAnchor.MiddleLeft, hover = { textColor = st.normal.textColor } };
             var key = new GUIStyle(st) { alignment = TextAnchor.MiddleRight };
@@ -87,9 +88,9 @@ namespace DontSayHello
         }
 
         /// "<  label  >": arrows change the value.
-        static void Row(float y, string label, System.Action<int> change)
+        public static void Row(float y, string label, System.Action<int> change)
         {
-            float u = MenuGUI.U, w = 560f * u, h = 44f * u, x = (Screen.width - w) * 0.5f;
+            float u = MenuGUI.U, w = 560f * u, h = 44f * u, x = MenuGUI.CX - w * 0.5f;
             int d = MenuGUI.ValueRow(new Rect(x, y * u, w, h), out bool hot);   // keys: one stop, left / right change it
             if (d != 0) { change(d); GameSettings.Save(); }
             var ls = new GUIStyle(MenuGUI.Button) { normal = { textColor = hot ? Color.black : MenuGUI.Button.normal.textColor } };

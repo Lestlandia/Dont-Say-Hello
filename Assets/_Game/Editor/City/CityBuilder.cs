@@ -41,6 +41,7 @@ namespace DontSayHello.EditorTools
             try
             {
                 EditorUtility.DisplayProgressBar("City From Image", "Building geometry", 0.2f);
+                CityMesher.PreloadStreetNames();
                 var c = CityMesher.Generate(d, prm);
                 Vector2 size = c.size;
                 var spawnRoot = Group("Stalker Spawn Points", root);
@@ -52,6 +53,7 @@ namespace DontSayHello.EditorTools
                     var p = go.AddComponent<StalkerSpawnPoint>();
                     p.kind = (SpawnKind)(int)sp.kind;
                     p.depth = sp.depth;
+                    p.stalkerAlley = c.stalkerAlleyMouths.Contains(sp.pos);
                 }
                 var lampRoot = Group("Street Lamps", root);
                 foreach (var l in c.lamps) Lamp(lampRoot, l.pos, l.yaw, true);
@@ -314,15 +316,15 @@ namespace DontSayHello.EditorTools
             var plasterTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexDir}/Plaster.asset");
             var roofTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexDir}/Roof.asset");
             var stoneTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexDir}/Stone.asset");
-            var curbTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexDir}/Curb.asset");
+            var curbTex = StreetTex("curb_granite_128x32") ?? AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexDir}/Curb.asset");
             var doorTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexDir}/Door.asset");
             cityMats = new Material[(int)CM.Count];
             // ground UVs are world/10 m. Flat ground gets almost no affine warp (big quads bent the texture into wavy seams),
             // and mipmapped textures (no moire at grazing angles)
-            cityMats[(int)CM.Asphalt] = Mat("City Asphalt", shader, Tex("CityAsphalt", Mipped(NoiseTex(new Color(0.16f, 0.16f, 0.17f), 0.05f, 11, true))), Color.white, new Vector2(4, 4), null, GroundAffine);
+            cityMats[(int)CM.Asphalt] = Mat("City Asphalt", shader, StreetTex("road_asphalt_128") ?? Tex("CityAsphalt", Mipped(NoiseTex(new Color(0.16f, 0.16f, 0.17f), 0.05f, 11, true))), Color.white, new Vector2(4, 4), null, GroundAffine);
             cityMats[(int)CM.Ground] = Mat("City Ground", shader, Tex("CityGround", Mipped(NoiseTex(new Color(0.20f, 0.19f, 0.17f), 0.07f, 17, true))), Color.white, new Vector2(4, 4), null, GroundAffine);
             // Viennese sidewalk: grey asphalt, a little lighter than the road, with faint patch seams, no fine tile grid
-            cityMats[(int)CM.Sidewalk] = Mat("City Sidewalk", shader, Tex("CitySidewalk", SidewalkTex()), Color.white, new Vector2(4, 4), null, GroundAffine);
+            cityMats[(int)CM.Sidewalk] = Mat("City Sidewalk", shader, StreetTex("sidewalk_asphalt_128") ?? Tex("CitySidewalk", SidewalkTex()), Color.white, new Vector2(4, 4), null, GroundAffine);
             cityMats[(int)CM.Curb] = Mat("City Curb", shader, curbTex, new Color(0.56f, 0.56f, 0.58f), Vector2.one, null, GroundAffine);   // granite edge   // white read as an overbright strip
             cityMats[(int)CM.FacadeA] = Mat("City Facade A", shader, facade, Color.white, Vector2.one, null, BigFaceAffine);
             cityMats[(int)CM.FacadeB] = Mat("City Facade B", shader, facade, new Color(0.86f, 0.84f, 0.8f), Vector2.one, null, BigFaceAffine);

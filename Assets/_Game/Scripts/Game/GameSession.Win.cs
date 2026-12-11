@@ -153,11 +153,50 @@ namespace DontSayHello
                 yield return null;
             }
 
+            PickEnding();
+            if (!string.IsNullOrEmpty(winNote)) { phase = Phase.Note; phaseT = 0f; yield return new WaitForSecondsRealtime(NoteSeconds); }
             phase = Phase.Black; phaseT = 0f;
             yield return new WaitForSecondsRealtime(1.8f);
             phase = Phase.Over; phaseT = 0f;
             MenuGUI.FreeCursor();
             Time.timeScale = 0f;
+        }
+
+        // ------------------------------------------------------------------ endings (Resources/Endings.txt)
+
+        const float NoteSeconds = 4.5f;
+        string winNote, winTitle = "YOU WIN!", endingName = "";
+        /// Cigarettes left when the blinds came down (-1 = not finished yet). For tests.
+        public int EndingCigarettes { get; private set; } = -1;
+        public string EndingTitle => winTitle;
+        public string EndingNote => winNote;
+
+        /// 0 cigarettes: "out of cigs" line, YOU WIN?; fewer than `full`: "X cigs" line, YOU WIN?; else YOU WIN!.
+        void PickEnding()
+        {
+            var smoke = player != null ? player.GetComponent<Smoking>() : null;
+            int n = smoke != null ? smoke.cigarettes : 0;   // a lit one was already taken from the pack
+            EndingCigarettes = n;
+            var cfg = new System.Collections.Generic.Dictionary<string, string>
+            {
+                ["full"] = "8", ["none"] = "Damn, I'm out of cigs... I gotta head out again later.", ["few"] = "Damn, {n} cigs... That's not gonna cut it.",
+                ["one"] = "Damn, 1 cig... That's not gonna cut it.", ["title_short"] = "YOU WIN?", ["title_full"] = "YOU WIN!",
+            };
+            var ta = Resources.Load<TextAsset>("Endings");
+            if (ta != null)
+                foreach (var raw in ta.text.Split('\n'))
+                {
+                    var l = raw.Trim(); if (l.Length == 0 || l[0] == '#') continue;
+                    int eq = l.IndexOf('='); if (eq > 0) cfg[l.Substring(0, eq).Trim()] = l.Substring(eq + 1).Trim();
+                }
+            int full = int.TryParse(cfg["full"], out var f) ? f : 8;
+            if (n >= full) { winNote = null; winTitle = cfg["title_full"]; endingName = $"Stocked up ({n} cigarettes)"; }
+            else
+            {
+                winTitle = cfg["title_short"];
+                winNote = n == 0 ? cfg["none"] : (n == 1 ? cfg["one"] : cfg["few"]).Replace("{n}", n.ToString());
+                endingName = n == 0 ? "Out of cigarettes" : $"Short on cigarettes ({n})";
+            }
         }
 
         // ------------------------------------------------------------------ the office (all code-made)

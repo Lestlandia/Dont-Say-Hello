@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.AI;
 
 namespace DontSayHello
 {
@@ -7,7 +8,7 @@ namespace DontSayHello
 
     /// First-person movement: walk, sprint, creep (keys from Controls, rebindable in Options), mouse look.
     /// Put on the player root next to a CharacterController; the Camera goes on a child object.
-    /// Optional siblings it reads: Stamina (sprint limit), Smoking (slows you while smoking).
+    /// Optional siblings it reads: Stamina (sprint limit), Smoking (slows you while smoking, see slowWhileSmoking).
     [RequireComponent(typeof(CharacterController))]
     [DisallowMultipleComponent]
     public class PlayerController : MonoBehaviour
@@ -24,9 +25,10 @@ namespace DontSayHello
         public float walkSpeed = 3.0f;
         [Tooltip("Speed while holding Shift (needs Stamina). Loudest footsteps.")]
         public float sprintSpeed = 7.5f;
-        [Tooltip("Off = you can walk and sprint normally while smoking.")]
-        public bool smokingSlowsYou = false;
-        [Tooltip("Speed cap while smoking (only if Smoking Slows You is on).")]
+        // renamed from smokingSlowsYou (the scenes saved that as off; a new name makes them all take this default without touching the scenes)
+        [Tooltip("On = smoking caps your speed at Smoking Speed and you can't sprint until the cigarette is finished.")]
+        public bool slowWhileSmoking = true;
+        [Tooltip("Speed cap while smoking (only if Slow While Smoking is on).")]
         public float smokingSpeed = 1.6f;
 
         [System.Serializable]
@@ -94,8 +96,12 @@ namespace DontSayHello
         void Awake()
         {
             cc = GetComponent<CharacterController>();
+            // The scenes have the default Min Move Distance (1 mm): any Move() shorter than that is dropped entirely.
+            // Uncapped (1500+ FPS) one frame of smoking (1.6 m/s) or creeping (1.4 m/s) is under 1 mm, so you stood still.
+            if (cc != null) cc.minMoveDistance = 0f;
             stamina = GetComponent<Stamina>();
             smoking = GetComponent<Smoking>();
+            if (GetComponent<CrimsonStag.Drinker>() == null) gameObject.AddComponent<CrimsonStag.Drinker>();   // the Energy drink key
             AudioPrewarm.Load(chaseBreathing);   // first chase shouldn't stall on loading the breath loop
             camHeight = standHeight;
             Instance = this;
@@ -153,6 +159,29 @@ namespace DontSayHello
             if (lookOk && mouse != null && Cursor.lockState == CursorLockMode.Locked)
                 look += Vector2.ClampMagnitude(mouse.delta.ReadValue(), 200f) * mouseSensitivity * GameSettings.Sensitivity;   // no single-frame jumps
             if (pad != null) look += pad.rightStick.ReadValue() * gamepadLookSpeed * Time.deltaTime;
+            if (forcedRun)
+            {
+                forcedDrift = Mathf.Lerp(forcedDrift, Mathf.PerlinNoise(Time.time * 0.7f, 3.1f) * 2f - 1f, Time.deltaTime * 2f);
+                // blind, but the body still dodges walls: turn toward the side with more room when something is ahead
+                float steer = 0f;
+                Vector3 eye = transform.position + Vector3.up * 0.9f;
+                if (forcedPath != null && forcedPath.Length >= 2)
+                {
+                    if (forcedCorner >= forcedPath.Length) forcedCorner = 1;
+                    Vector3 to = forcedPath[forcedCorner] - transform.position; to.y = 0f;
+                    if (to.magnitude < 1.5f && forcedCorner < forcedPath.Length - 1) forcedCorner++;
+                    float ang = Vector3.SignedAngle(transform.forward, to, Vector3.up);
+                    steer = Mathf.Clamp(ang * 6f, -300f, 300f);
+                    forcedDrift *= 0.3f;   // a little sway on top of the path
+                }
+                else forcedCorner = 1;
+                if (Physics.SphereCast(eye, 0.3f, transform.forward, out _, 4f, ~0, QueryTriggerInteraction.Ignore))
+                {
+                    float Room(float ang) => Physics.Raycast(eye, Quaternion.Euler(0f, ang, 0f) * transform.forward, out var h, 12f, ~0, QueryTriggerInteraction.Ignore) ? h.distance : 12f;
+                    steer = (Room(60f) + Room(35f) >= Room(-60f) + Room(-35f) ? 1f : -1f) * 260f;
+                }
+                look = new Vector2((forcedDrift * 140f + steer) * Time.deltaTime, (Mathf.PerlinNoise(Time.time * 1.3f, 8.7f) - 0.5f) * 40f * Time.deltaTime);
+            }
             transform.Rotate(0f, look.x, 0f);
             pitch = Mathf.Clamp(pitch - look.y, -maxPitch, maxPitch);
 
@@ -170,13 +199,14 @@ namespace DontSayHello
 
             bool wantSprint = (kb != null && Controls.Held(Controls.Act.Sprint)) || (pad != null && pad.leftStickButton.isPressed);
             bool wantCreep = (kb != null && Controls.Held(Controls.Act.Sneak)) || (pad != null && pad.buttonEast.isPressed);
-            bool isSmoking = smokingSlowsYou && smoking != null && smoking.IsSmoking;
+            if (forcedRun) { move = new Vector2(Mathf.Sin(Time.time * 1.7f) * 0.25f, 1f); wantSprint = true; wantCreep = false; }
+            bool isSmoking = slowWhileSmoking && smoking != null && smoking.IsSmoking;
             bool moving = move.sqrMagnitude > 0.01f;
 
             float speed;
             if (!moving) { Mode = MoveMode.Idle; speed = 0f; }
             else if (wantCreep) { Mode = MoveMode.Creep; speed = creepSpeed; }
-            else if (wantSprint && !isSmoking && move.y > 0.1f && (stamina == null || stamina.CanSprint)) { Mode = MoveMode.Sprint; speed = sprintSpeed; }
+            else if (wantSprint && !isSmoking && move.y > 0.1f && (forcedRun || stamina == null || stamina.CanSprint)) { Mode = MoveMode.Sprint; speed = sprintSpeed; }
             else { Mode = MoveMode.Walk; speed = walkSpeed; }
             if (isSmoking) speed = Mathf.Min(speed, smokingSpeed);
 
@@ -194,7 +224,8 @@ namespace DontSayHello
 
             // Camera
             float targetHeight = Mode == MoveMode.Creep || wantCreep ? creepHeight : standHeight;
-            camHeight = Mathf.MoveTowards(camHeight, targetHeight, 3f * Time.deltaTime);
+            camHeight = Mathf.MoveTowards(camHeight, targetHeight, camRise * Time.deltaTime);
+            if (Mathf.Approximately(camHeight, targetHeight)) camRise = 3f;
             UpdateBob(out Vector3 bobPos, out Vector3 bobRot);
             if (cameraPivot != null)
             {
@@ -293,13 +324,72 @@ namespace DontSayHello
             else if (ChaseIntensity <= 0.01f && breathSource.isPlaying) breathSource.Stop();
         }
 
+        /// Blackout: you run on your own (forward at sprint speed, drifting), no input.
+        [System.NonSerialized] public bool forcedRun;
+        /// Blackout run: follow these NavMesh corners (null = wall-dodging only).
+        public Vector3[] forcedPath { get => forcedPathPts; set { forcedPathPts = value; forcedCorner = 1; } }
+        Vector3[] forcedPathPts;
+        int forcedCorner = 1;
+        float forcedDrift, camRise = 3f;
+
+        /// Start the camera low (slumped) and let it rise back to standing height over `seconds`.
+        public void Slump(float height, float seconds)
+        {
+            camHeight = height;
+            camRise = Mathf.Max(0.1f, (standHeight - height) / Mathf.Max(seconds, 0.1f));
+            pitch = 25f;
+        }
+
         public void Teleport(Vector3 position, Quaternion rotation)
         {
             cc.enabled = false;
+            var safe = SafeSpot(position);   // never half inside a wall
+            float moved = Vector2.Distance(new Vector2(safe.x, safe.z), new Vector2(position.x, position.z));
+            if (moved > 0.05f) Debug.Log($"[Player] placement moved {moved:0.00} m to clear walls/props (wanted {position})");
+            position = safe;
             transform.SetPositionAndRotation(position, Quaternion.Euler(0f, rotation.eulerAngles.y, 0f));
             pitch = 0f;
             verticalVel = 0f;
             cc.enabled = true;
+        }
+
+        static readonly Collider[] overlapBuf = new Collider[16];
+        /// Nearest spot to `want` that is on the NavMesh (or the ground) with nothing solid within the player's radius + 0.3 m
+        /// (walls, posts, props). Used for every placement: game start, blackout wake-up, being caught, console, tests.
+        public Vector3 SafeSpot(Vector3 want)
+        {
+            float r = (cc != null ? cc.radius : 0.35f) + 0.3f, h = cc != null ? cc.height : 1.8f;
+            float lift = want.y - (NavMesh.SamplePosition(want, out var w0, 3f, NavMesh.AllAreas) ? w0.position.y : want.y);
+            lift = Mathf.Clamp(lift, 0.05f, 0.5f);
+            Vector3 first = want; bool haveFirst = false;
+            foreach (float ring in new[] { 0f, 0.4f, 0.8f, 1.2f, 1.8f, 2.5f, 3.5f, 5f })
+            {
+                int n = ring <= 0f ? 1 : 16;
+                for (int k = 0; k < n; k++)
+                {
+                    Vector3 q = want + Quaternion.Euler(0f, k * 360f / n, 0f) * Vector3.forward * ring;
+                    Vector3 p;
+                    if (NavMesh.SamplePosition(q, out var hit, 1.5f, NavMesh.AllAreas)) p = hit.position;
+                    else if (Physics.Raycast(q + Vector3.up * 2f, Vector3.down, out var gh, 5f, ~0, QueryTriggerInteraction.Ignore)) p = gh.point;
+                    else continue;
+                    if (!haveFirst) { first = p + Vector3.up * lift; haveFirst = true; }
+                    if (Clear(p, r, h)) return p + Vector3.up * lift;
+                }
+            }
+            return haveFirst ? first : want;
+        }
+
+        bool Clear(Vector3 feet, float r, float h)
+        {
+            Vector3 a = feet + Vector3.up * (r + 0.2f), b = feet + Vector3.up * Mathf.Max(r + 0.2f, h - r);
+            int n = Physics.OverlapCapsuleNonAlloc(a, b, r, overlapBuf, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < n; i++)
+            {
+                var col = overlapBuf[i];
+                if (col == null || col.GetComponentInParent<PlayerController>() != null || col.GetComponentInParent<StalkerAI>() != null) continue;
+                return false;
+            }
+            return true;
         }
     }
 }

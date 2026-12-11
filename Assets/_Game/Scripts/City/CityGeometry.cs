@@ -274,6 +274,28 @@ namespace DontSayHello.EditorTools.City
 
         public int Add(Vector3 p, Vector3 normal, Vector2 uv0) { v.Add(p); n.Add(normal); uv.Add(uv0); return v.Count - 1; }
 
+        /// Empties the lists (keeps their capacity): the plan pass reuses one scratch mesh for everything it throws away.
+        public void Clear() { v.Clear(); n.Clear(); uv.Clear(); t.Clear(); shared.Clear(); }
+
+        // ---- pool: the streamed regions build thousands of these on worker threads; growing fresh lists every time made
+        // so much garbage that the (stop-the-world) collector froze the game right after blackout jumps. A mesh that has
+        // been uploaded comes back here with its list capacity and is reused by the next region.
+        static readonly System.Collections.Concurrent.ConcurrentBag<MeshData> pool = new System.Collections.Concurrent.ConcurrentBag<MeshData>();
+        static int pooled;
+        public static MeshData Rent()
+        {
+            if (pool.TryTake(out var m)) { System.Threading.Interlocked.Decrement(ref pooled); return m; }
+            return new MeshData();
+        }
+        /// Give it back once its data is copied into a Mesh (keeps at most ~1500, big ones are dropped).
+        public static void Return(MeshData m)
+        {
+            if (m == null || m.v.Capacity > 200000 || pooled > 1500) return;
+            m.Clear();
+            System.Threading.Interlocked.Increment(ref pooled);
+            pool.Add(m);
+        }
+
         /// A vertex shared between quads (flat ground grids): same key = same vertex.
         public int Shared(long key, Vector3 p, Vector3 normal, Vector2 uv0)
         {
@@ -362,11 +384,78 @@ namespace DontSayHello.EditorTools.City
         public readonly Dictionary<(int, int, int), MeshData> chunks = new Dictionary<(int, int, int), MeshData>();
         public ChunkSet(float size) { this.size = size; }
 
+        /// Data-only pass (CityMesher.Plan): every Get returns one scratch mesh that is emptied now and then, so the
+        /// builders run unchanged (they still produce spawn points, fronts...) but no geometry is kept.
+        public bool discard;
+        MeshData scratch;
+
         public MeshData Get(Vector2 at, int material)
         {
+            if (discard)
+            {
+                if (scratch == null) scratch = new MeshData();
+                else if (scratch.v.Count > 20000 || scratch.t.Count > 60000) scratch.Clear();
+                return scratch;
+            }
             var key = (Mathf.FloorToInt(at.x / size), Mathf.FloorToInt(at.y / size), material);
-            if (!chunks.TryGetValue(key, out var m)) chunks[key] = m = new MeshData();
+            if (!chunks.TryGetValue(key, out var m)) chunks[key] = m = MeshData.Rent();
             return m;
+        }
+    }
+}
+
+namespace DontSayHello.EditorTools.City
+{
+    /// Points with radii in a uniform grid: "is anything within r of p" and "nearest point" without scanning the whole list.
+    /// Read-only once built (safe to share between threads).
+    public class PointIndex
+    {
+        const float S = 8f;
+        readonly Dictionary<(int, int), List<int>> grid = new Dictionary<(int, int), List<int>>();
+        readonly List<(Vector2 p, float r)> pts;
+        readonly float maxR;
+        public int Count => pts.Count;
+
+        public PointIndex(List<(Vector2 p, float r)> src)
+        {
+            pts = new List<(Vector2, float)>(src);
+            for (int i = 0; i < pts.Count; i++)
+            {
+                maxR = Mathf.Max(maxR, pts[i].r);
+                var k = (Mathf.FloorToInt(pts[i].p.x / S), Mathf.FloorToInt(pts[i].p.y / S));
+                if (!grid.TryGetValue(k, out var l)) grid[k] = l = new List<int>();
+                l.Add(i);
+            }
+        }
+
+        /// Any point with |q - p| < q.r + r?
+        public bool Any(Vector2 p, float r)
+        {
+            float reach = r + maxR;
+            int x0 = Mathf.FloorToInt((p.x - reach) / S), x1 = Mathf.FloorToInt((p.x + reach) / S);
+            int z0 = Mathf.FloorToInt((p.y - reach) / S), z1 = Mathf.FloorToInt((p.y + reach) / S);
+            for (int x = x0; x <= x1; x++)
+                for (int z = z0; z <= z1; z++)
+                {
+                    if (!grid.TryGetValue((x, z), out var l)) continue;
+                    foreach (int i in l) { var q = pts[i]; float rr = q.r + r; if ((q.p - p).sqrMagnitude < rr * rr) return true; }
+                }
+            return false;
+        }
+
+        /// Distance to the nearest point (ignoring radii), or float.MaxValue if none is within maxDist.
+        public float Nearest(Vector2 p, float maxDist)
+        {
+            float best = float.MaxValue, b2 = maxDist * maxDist;
+            int x0 = Mathf.FloorToInt((p.x - maxDist) / S), x1 = Mathf.FloorToInt((p.x + maxDist) / S);
+            int z0 = Mathf.FloorToInt((p.y - maxDist) / S), z1 = Mathf.FloorToInt((p.y + maxDist) / S);
+            for (int x = x0; x <= x1; x++)
+                for (int z = z0; z <= z1; z++)
+                {
+                    if (!grid.TryGetValue((x, z), out var l)) continue;
+                    foreach (int i in l) { float d2 = (pts[i].p - p).sqrMagnitude; if (d2 <= b2) { b2 = d2; best = Mathf.Sqrt(d2); } }
+                }
+            return best;
         }
     }
 }

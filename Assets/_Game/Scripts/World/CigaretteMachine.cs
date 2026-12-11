@@ -27,6 +27,15 @@ namespace DontSayHello
         /// Has the player seen it (for the optional phone map icon).
         public bool Seen { get; private set; }
         public bool Empty => stock <= 0;
+        /// Still sells a pack and is in the scene (what the phone's CIGARETTES route looks for).
+        public bool Usable => !Empty && enabled && gameObject.activeInHierarchy;
+        /// Where you stand to use it: on the street, a little out from the wall (the phone routes here).
+        public Vector3 Front => transform.position + transform.forward * 0.9f;
+        /// Fired after a pack came out (the phone then switches back to the office).
+        public static event System.Action<CigaretteMachine> Bought;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() { Bought = null; }
 
         bool busy;
         AudioSource src;
@@ -79,6 +88,7 @@ namespace DontSayHello
             HUD.ShowMessage($"+{packSize} cigarettes", 1.8f);
             SetLit(!Empty);
             busy = false;
+            Bought?.Invoke(this);
         }
 
         void SetLit(bool on)

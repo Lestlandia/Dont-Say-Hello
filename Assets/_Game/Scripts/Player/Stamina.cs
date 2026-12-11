@@ -3,6 +3,7 @@ using UnityEngine;
 namespace DontSayHello
 {
     /// Drains while sprinting, refills otherwise. Max stamina shrinks with low sanity (if a Sanity is present).
+    /// While a Crimson Stag works (CrimsonStag.Active) the bar stays full.
     /// Put on the player next to PlayerController.
     [RequireComponent(typeof(PlayerController))]
     [DisallowMultipleComponent]
@@ -48,6 +49,12 @@ namespace DontSayHello
             float t = sanityPenaltyBelow > 0f ? Mathf.Clamp01(sv / sanityPenaltyBelow) : 1f;
             Max = baseMax * Mathf.Lerp(maxAtZeroSanity, 1f, t);
 
+            if (CrimsonStag.Active)
+            {
+                // a Crimson Stag: the full bar (low sanity can't shrink it) and sprinting costs nothing
+                Max = baseMax; Current = Max; Exhausted = false; regenTimer = 0f;
+                return;
+            }
             if (player != null && player.Mode == MoveMode.Sprint)
             {
                 Current -= drainPerSecond * Time.deltaTime;

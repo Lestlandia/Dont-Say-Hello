@@ -1,0 +1,16 @@
+# Spray pieces on stalker-alley walls. One block per piece:
+#   [name]
+#   doodle = <png in Assets/_Game/Sprites/Graffiti, without .png>   (white = paint)
+#   blush = <png>   (optional second layer, sprayed grey)
+#   text = line one | line two | ...   (mousetrap letters, sprayed under the doodle)
+# Lines starting with # are ignored. Add a block to add a piece.
+
+[cat]
+doodle = boyk_alpha96
+blush = blush_alpha96
+text = YOU LIKE BEING | STALKED | DONT YOU
+
+[axolotl]
+doodle = axo_alpha96
+blush = axo_blush_alpha96
+text = LEST WUZ HERE

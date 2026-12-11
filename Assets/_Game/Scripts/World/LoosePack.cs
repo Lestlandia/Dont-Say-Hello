@@ -62,12 +62,13 @@ namespace DontSayHello
 
         static Mesh mesh; static Material mat; static AudioClip crinkle;
 
-        public static LoosePack Create(Vector3 pos, float yaw, int count, int seed, Transform parent)
+        /// onBench: pos is the bench seat, kept as it is (the ground snap below skips benches).
+        public static LoosePack Create(Vector3 pos, float yaw, int count, int seed, Transform parent, bool onBench = false)
         {
             var go = new GameObject("Crumpled cigarette pack");
             go.transform.SetParent(parent, false);
             // sit on whatever is really there (sidewalk, park path, road), not on a guessed height
-            if (Physics.Raycast(pos + Vector3.up * 2f, Vector3.down, out var hit, 4f, ~0, QueryTriggerInteraction.Ignore) && hit.point.y < 0.6f) pos.y = hit.point.y + 0.005f;   // not on top of a bench or car
+            if (!onBench && Physics.Raycast(pos + Vector3.up * 2f, Vector3.down, out var hit, 4f, ~0, QueryTriggerInteraction.Ignore) && hit.point.y < 0.6f) pos.y = hit.point.y + 0.005f;   // not on top of a bench or car
             go.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, (seed % 3 == 0) ? 78f : 0f));   // some lie on their side
             go.transform.localScale = Vector3.one * 1.7f;   // a real pack is a few pixels at PS1 resolution; a bit oversized reads from 6-8 m
             go.AddComponent<MeshFilter>().sharedMesh = Mesh();

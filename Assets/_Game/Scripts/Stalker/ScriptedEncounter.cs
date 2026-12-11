@@ -19,9 +19,13 @@ namespace DontSayHello
         /// False until the first (scripted) encounter has resolved. Every other scare waits for this.
         /// True in scenes without a gating ScriptedEncounter.
         public static bool FirstEncounterDone => gating == 0 || firstDone;
+        /// Is there a first encounter in this scene that holds everything else back (RunState.EventsUnlocked)?
+        public static bool Gating => gating > 0;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics() { activeCount = 0; gating = 0; firstDone = false; }
+        /// A new run: the first encounter has to happen again (activeCount/gating follow OnEnable/OnDisable). RunState.Reset.
+        public static void ResetRun() { firstDone = false; }
 
         [Tooltip("The stalker. Empty = StalkerAI.Instance.")]
         public StalkerAI stalker;
@@ -41,7 +45,7 @@ namespace DontSayHello
         [Tooltip("After this many seconds of actually moving (not standing, console closed) without having met him, " +
                  "he is placed ahead of you on your phone route: at the next corner you're about to turn (out of view, " +
                  "near a lamp), or at the edge of the fog beside a wall. 0 = off (only the placed spot).")]
-        public float firstEncounterMoveTime = 120f;
+        public float firstEncounterMoveTime = 90f;
         [Tooltip("If you haven't seen him (on screen, in line of sight) this many seconds after he was placed, he is quietly placed again ahead on your route. 0 = off.")]
         public float unseenReplaceTime = 45f;
         public float UnseenTimer { get; private set; }
@@ -60,8 +64,25 @@ namespace DontSayHello
         [Tooltip("Sanity lost after his \"...\" (0 = none).")]
         public float helloSanityLoss = 3f;
 
+        [Header("Staring him down")]
+        [Tooltip("Looking at him without a break this long (s) makes him lunge: chase at close range, stinger, big sanity hit.")]
+        public float stareLimit = 6f;
+        [Tooltip("Extra sanity lost per second while you stare (ramps up to this).")]
+        public float stareDrain = 6f;
+        [Tooltip("Sanity lost when he lunges.")]
+        public float lungeSanityLoss = 25f;
+        [Tooltip("He lands this far in front of you (m).")]
+        public float lungeDistance = 5f;
+        public float StareTime { get; private set; }
+        float glitchTimer;
+
         public bool Running { get; private set; }
         public bool Released { get; private set; }
+        /// Armed but not standing anywhere yet: his spot had no NavMesh (the generator's spot is often far out, beyond the
+        /// streamed area) or isn't on the route the phone is showing. He appears there once you come near along the
+        /// phone's route, or the two-minute rule places him ahead of you on it. The encounter never just ends unseen.
+        public bool Pending { get; private set; }
+        float pendingCheck;
         bool seen; float awayTimer;
 
         void Start()
@@ -87,8 +108,9 @@ namespace DontSayHello
         {
             if (stalker == null) return;
             stalker.Despawn();
-            stalker.BeginFrozen(transform.position, EncounterType.Scripted);
-            seen = false; Released = false; awayTimer = 0f;
+            Pending = !stalker.BeginFrozen(transform.position, EncounterType.Scripted);
+            if (Pending) Debug.Log($"[ScriptedEncounter] Armed at {transform.position}, not spawned yet (no NavMesh there or out of the streamed area)");
+            seen = false; Released = false; awayTimer = 0f; StareTime = 0f;
             firstDone = false;
             var hello = GetComponent<SayHello>();
             if (hello != null) hello.ResetHello();
@@ -107,13 +129,14 @@ namespace DontSayHello
             if (on == Running) return;
             Running = on;
             activeCount += on ? 1 : -1;
-            if (!on && !firstDone) { firstDone = true; HUD.Log("First encounter done: everything else is unlocked"); }
+            if (!on && !firstDone) { firstDone = true; HUD.Log(RunState.FirstChaseStarted ? "First encounter done: everything else is unlocked" : "First encounter done (everything else still waits for the first chase)"); }
         }
 
         void Update()
         {
             if (!Running || stalker == null) { DebugLine = Running ? "" : (firstDone ? "First encounter: done" : ""); return; }
             UpdateMoveTimer();
+            if (Pending) { UpdatePending(); return; }
             if (stalker.Encounter != EncounterType.Scripted || !stalker.Active) { SetRunning(false); return; }
 
             var p = PlayerController.Instance;
@@ -131,6 +154,31 @@ namespace DontSayHello
                 else awayTimer = 0f;
             }
             if (stalker.IsSeen) seen = true;
+
+            // staring him down: sanity drains harder and the screen glitches more, until he lunges
+            if (stalker.IsSeen && stalker.State == StalkerState.Frozen)
+            {
+                StareTime += Time.deltaTime;
+                float k = Mathf.Clamp01(StareTime / Mathf.Max(stareLimit, 0.1f));
+                var san = p.GetComponent<Sanity>();
+                if (san != null) san.Add(-stareDrain * k * k * Time.deltaTime);
+                glitchTimer -= Time.deltaTime;
+                if (k > 0.25f && glitchTimer <= 0f)
+                {
+                    glitchTimer = Mathf.Lerp(0.9f, 0.25f, k);
+                    var g = FindAnyObjectByType<SanityGlitch>();
+                    if (g != null) g.Burst(Mathf.Lerp(0.1f, 0.35f, k), Mathf.Lerp(0.2f, 0.9f, k));
+                }
+                if (StareTime >= stareLimit)
+                {
+                    HUD.Log("Scripted encounter: you stared too long, LUNGE");
+                    if (san != null) san.Add(-Mathf.Min(lungeSanityLoss, Mathf.Max(0f, san.Value - 10f)));   // -25, but not straight into a blackout (that would take him away)
+                    stalker.Lunge(lungeDistance);   // chase + stinger + jumpscare
+                    SetRunning(false);
+                    return;
+                }
+            }
+            else StareTime = 0f;
 
             if (!Released && stalker.State == StalkerState.Frozen && (seen || !requireSighting) && !stalker.IsSeen
                 && Vector3.Distance(p.transform.position, transform.position) > releaseDistance)
@@ -162,6 +210,38 @@ namespace DontSayHello
             if (!PlaceAhead()) UnseenTimer = unseenReplaceTime - 3f;   // retry in a few seconds
         }
 
+        /// Not spawned yet: appear at the placed spot once it's near and on the route the phone shows (OFFICE or CIGS),
+        /// with NavMesh under it. Otherwise the two-minute rule (UpdateMoveTimer) places him ahead on that route.
+        void UpdatePending()
+        {
+            if (!Running || !Pending) return;
+            pendingCheck -= Time.deltaTime;
+            if (pendingCheck > 0f) return;
+            pendingCheck = 1f;
+            var p = PlayerController.Instance; if (p == null || stalker == null || stalker.IsSeen) return;
+            Vector3 spot = transform.position;
+            float d = Flat(spot - p.transform.position).magnitude;
+            if (d > aheadRange.y + 60f || d < aheadRange.x) return;          // streamed and not right on top of you
+            var map = FindAnyObjectByType<PhoneMap>();
+            if (map != null && map.CurrentRoute != null && map.CurrentRoute.Count >= 2)
+            {
+                // on the route the phone shows, ahead of you
+                float best = float.MaxValue; var r = map.CurrentRoute;
+                for (int i = 1; i < r.Count; i++) best = Mathf.Min(best, DistToSeg(Flat(spot), Flat(r[i - 1]), Flat(r[i])));
+                if (best > 15f) return;
+            }
+            if (!stalker.BeginFrozen(spot, EncounterType.Scripted)) return;
+            Pending = false;
+            UnseenTimer = 0f;
+            HUD.Log("Scripted encounter: he's on the corner");
+            Debug.Log($"[ScriptedEncounter] Spawned at the armed spot {spot}");
+        }
+        static float DistToSeg(Vector3 p, Vector3 a, Vector3 b)
+        {
+            Vector3 ab = b - a; float t = Mathf.Clamp01(Vector3.Dot(p - a, ab) / Mathf.Max(ab.sqrMagnitude, 1e-4f));
+            return (a + ab * t - p).magnitude;
+        }
+
         /// Puts him ahead of the player on the phone route (console: "first place").
         public bool PlaceAhead()
         {
@@ -177,6 +257,7 @@ namespace DontSayHello
                 Begin();
                 MoveTimer = firstEncounterMoveTime;
                 UnseenTimer = 0f;
+                if (Pending) { UnseenTimer = unseenReplaceTime - 3f; Debug.Log("[ScriptedEncounter] Placed-ahead spot refused the spawn, trying again in a few seconds"); return false; }
                 HUD.Log($"First encounter placed ahead ({how})");
                 Debug.Log($"[ScriptedEncounter] Placed ahead at {pos} ({how})");
                 return true;

@@ -7,7 +7,8 @@ namespace DontSayHello
 
     /// Press F to smoke one cigarette (~11 s): it appears lit in your mouth, burns down while you take a few drags,
     /// and simply disappears when it's done. No hands. Raises sanity over the whole time and uses one cigarette.
-    /// You can still walk, sprint and use the phone (PlayerController.smokingSlowsYou is off by default).
+    /// It caps your speed at 1.6 m/s and blocks sprinting until it's finished (PlayerController.slowWhileSmoking, on by default).
+    /// You can still use the phone.
     /// The cigarette itself is drawn by ViewmodelSprite on the camera. Put on the player next to Sanity.
     [RequireComponent(typeof(Sanity))]
     [DisallowMultipleComponent]
@@ -52,6 +53,9 @@ namespace DontSayHello
             sanity = GetComponent<Sanity>();
             maxCigarettes = Mathf.Max(maxCigarettes, 23); // older scenes saved 10, which would eat most of a machine pack
         }
+
+        /// Drop the cigarette (blackout). It's gone, not refunded.
+        public void Cancel() { Phase = SmokePhase.None; PhaseT = 0f; DragGlow = 0f; elapsed = 0f; }
 
         public void AddCigarettes(int n) => cigarettes = Mathf.Clamp(cigarettes + n, 0, maxCigarettes);
 

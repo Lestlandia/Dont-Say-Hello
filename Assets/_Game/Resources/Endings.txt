@@ -1,0 +1,11 @@
+# The office ending, picked by how many cigarettes you still have when the blinds come down
+# (a lit one in your mouth doesn't count). Edit the lines freely; {n} is the number of cigarettes.
+# full = this many or more: no line, the normal win screen.
+full=8
+# none: 0 cigarettes left
+none=Damn, I'm out of cigs... I gotta head out again later.
+# few: 1 up to full-1 (one = the line for exactly 1 cigarette)
+few=Damn, {n} cigs... That's not gonna cut it.
+one=Damn, 1 cig... That's not gonna cut it.
+title_short=YOU WIN?
+title_full=YOU WIN!

@@ -5,10 +5,11 @@ namespace DontSayHello
 {
     /// Punishes camping under a street lamp to regain sanity.
     ///   - stand in the same LightZone for `warnAfter` s: the lamp starts to buzz and flicker, worse and worse
-    ///   - at `dieAfter` s it goes out for `darkTime` s: no sanity regen, sanity drains like darkness, stinger,
-    ///     and he stands at the edge of the dark facing you (if the stalker is free and the director is off cooldown)
-    ///   - stay in the dead lamp's pool for `stayChaseTime` s more, or look at him for `stareChaseTime` s: he chases
-    ///   - walk away and he is gone the moment you stop looking
+    ///   - the flicker has no sanity effect: the lamp still heals as usual
+    ///   - at `dieAfter` s it goes out for `darkTime` s: the buzz cuts out, silence. Staying in its pool (or within
+    ///     `deadPoolRange` m of the lamp) drains sanity steeply (Difficulty.LampDeadDrain: 4 / 6 / 9 per second),
+    ///     instead of the normal dark drain. Leaving it stops that at once.
+    ///   - he is never involved (Alexander, Dec 10): no spawn, no chase, no stinger.
     /// Stepping out of the light only resets the timer after `resetAfterOut` s outside (so hopping out and back in doesn't help).
     /// Added automatically next to the StalkerDirector. Console: lampcamp
     public class LampCamp : MonoBehaviour
@@ -27,8 +28,10 @@ namespace DontSayHello
         [Range(0.3f, 1f)] public float timeScaleAtZeroSanity = 0.7f;
 
         [Header("When it dies")]
-        [Tooltip("Sanity drain per second while you stand in the dead lamp's pool.")]
+        [Tooltip("Old: sanity drain per second in the dead lamp's pool. Now Difficulty.LampDeadDrain (4 / 6 / 9), replacing the dark drain.")]
         public float darkDrain = 1.5f;
+        [Tooltip("The steep drain applies within this distance of the dead lamp (m), or inside its pool if that is bigger.")]
+        public float deadPoolRange = 6f;
         [Tooltip("He appears this far from you, at the edge of the dark.")]
         public float appearMin = 8f, appearMax = 12f;
         [Tooltip("Still standing in the dead lamp's pool this long after he appears = chase.")]
@@ -51,7 +54,7 @@ namespace DontSayHello
         bool hisTurn; float stayTimer, stareTimer;
 
         public float CampTime => campTime;
-        public string Status => deadZone != null ? $"lamp dead {deadTimer:0}s{(hisTurn ? " (he is there)" : "")}" :
+        public string Status => deadZone != null ? $"lamp dead {deadTimer:0}s{(inDeadPool ? $" (in its pool: -{Difficulty.LampDeadDrain:0}/s)" : "")}" :
             campZone != null ? $"camping {campTime:0}/{Scaled(dieAfter):0}s" : "-";
 
         void Awake()
@@ -78,7 +81,7 @@ namespace DontSayHello
 
             if (deadZone != null) { UpdateDead(p, sanity); return; }
             // nothing at all (no flicker, buzz, lamp death) before the first encounter has happened
-            if (!ScriptedEncounter.FirstEncounterDone) { StopFlicker(); campZone = null; campTime = 0f; return; }
+            if (!RunState.EventsUnlocked) { StopFlicker(); campZone = null; campTime = 0f; return; }
             if (!campingEnabled || sanity == null) { StopFlicker(); return; }
 
             var here = sanity.CurrentLight;
@@ -97,7 +100,7 @@ namespace DontSayHello
             if (campZone == null) return;
             float warn = Scaled(warnAfter), die = Scaled(dieAfter);
             if (campTime >= die) { Kill(campZone); return; }
-            if (campTime >= warn) Flicker(campZone, Mathf.InverseLerp(warn, die, campTime));
+            if (campTime >= warn) Flicker(campZone, Mathf.InverseLerp(warn, die, campTime));   // only flicker + buzz: no sanity effect (Alexander)
             else StopFlicker();
         }
 
@@ -153,7 +156,11 @@ namespace DontSayHello
             campZone = null; campTime = 0f; outTime = 0f;
             stayTimer = 0f; stareTimer = 0f;
             HUD.Log("Lamp died (camping)");
+            // the buzz has just cut out (StopFlicker): silence. No stinger, no red hit (stingers are for him only).
+            var glitch = FindAnyObjectByType<SanityGlitch>();
+            if (glitch != null) glitch.Burst(0.4f, 0.7f);   // short monochrome glitch (the sanity glitch, not the red jumpscare)
 
+            /* LAMP CAMP stalker disabled (Alexander, Dec 10)
             var st = StalkerAI.Instance;
             var dir = StalkerDirector.Instance;
             bool free = st != null && !st.Active && !EchoSteps.Active && !ScriptedEncounter.AnyActive
@@ -167,14 +174,23 @@ namespace DontSayHello
             }
             else Debug.Log("[LampCamp] Lamp died" + (free ? ", no spot for him" : ", stalker busy / on cooldown"));
             if (st != null) st.PlayStinger();
+            */
+            hisTurn = false;
+            Debug.Log($"[LampCamp] Lamp died at {deadCenter:F0}: steep drain {Difficulty.LampDeadDrain:0}/s within {Mathf.Max(deadRadius + 0.5f, deadPoolRange):0.0} m for {darkTime:0}s");
         }
+
+        bool inDeadPool;
+        /// Pure (tested headless): seconds from `from` sanity to 0 at the steep drain.
+        public static float SecondsToEmpty(float from, float drainPerSecond) => drainPerSecond <= 0f ? float.PositiveInfinity : from / drainPerSecond;
 
         void UpdateDead(PlayerController p, Sanity sanity)
         {
             Vector3 pp = p.transform.position;
-            bool inPool = Flat(pp - deadCenter).magnitude <= deadRadius + 0.5f;
-            if (inPool && sanity != null) sanity.Add(-darkDrain * Time.deltaTime);
+            bool inPool = Flat(pp - deadCenter).magnitude <= Mathf.Max(deadRadius + 0.5f, deadPoolRange);
+            inDeadPool = inPool;
+            if (inPool && sanity != null) sanity.OverrideRate(-Difficulty.LampDeadDrain, "dead lamp");   // replaces the dark drain
 
+            /* LAMP CAMP stalker disabled (Alexander, Dec 10)
             var st = StalkerAI.Instance;
             if (hisTurn && st != null)
             {
@@ -187,6 +203,7 @@ namespace DontSayHello
                     else if (!inPool && !st.IsSeen && Flat(pp - deadCenter).magnitude > deadRadius + 3f) { st.Despawn(); hisTurn = false; }
                 }
             }
+            */
 
             deadTimer -= Time.deltaTime;
             if (deadTimer <= 0f) Revive();
@@ -196,10 +213,12 @@ namespace DontSayHello
         {
             if (deadLight != null) { deadLight.enabled = true; deadLight.intensity = deadLightBase; }
             if (deadZone != null) deadZone.gameObject.SetActive(true);
-            var st = StalkerAI.Instance;
-            // still standing there when the light comes back: looked at = he comes for you, otherwise gone
-            if (hisTurn && st != null && st.Encounter == EncounterType.LampCamp && st.State == StalkerState.Frozen)
-            { if (st.IsSeen) st.ForceChase(); else st.Despawn(); }
+            // LAMP CAMP stalker disabled (Alexander, Dec 10)
+            // var st = StalkerAI.Instance;
+            // // still standing there when the light comes back: looked at = he comes for you, otherwise gone
+            // if (hisTurn && st != null && st.Encounter == EncounterType.LampCamp && st.State == StalkerState.Frozen)
+            // { if (st.IsSeen) st.ForceChase(); else st.Despawn(); }
+            inDeadPool = false;
             deadZone = null; deadLight = null; hisTurn = false;
             HUD.Log("Lamp back on");
         }
@@ -249,7 +268,7 @@ namespace DontSayHello
             bool prev = respectDirectorCooldown; respectDirectorCooldown = false;
             Kill(z);
             respectDirectorCooldown = prev;
-            return hisTurn ? "Lamp killed, he is at the edge of the dark." : "Lamp killed (stalker busy, director off or no spot).";
+            return $"Lamp killed: stay within {Mathf.Max(deadRadius + 0.5f, deadPoolRange):0} m of it and sanity drops {Difficulty.LampDeadDrain:0}/s.";
         }
 
         void OnDisable() { StopFlicker(); if (deadZone != null) Revive(); }

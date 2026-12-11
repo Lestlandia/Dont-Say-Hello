@@ -139,6 +139,8 @@ namespace DontSayHello.EditorTools.City
         public Vector2 start = new Vector2(-1, -1), destination = new Vector2(-1, -1);
         public readonly List<string> log = new List<string>();
         public readonly List<List<Vector2>> plazas = new List<List<Vector2>>();   // seeded towns: exact park outlines (px, CCW, convex)
+        public List<Vector2> riverPts;       // seeded towns: river centre line (px); null = no river / traced map
+        public float riverHalf;              // half the water width (px)
 
         public CityClass At(int x, int y) => x < 0 || y < 0 || x >= W || y >= H ? CityClass.Open : (CityClass)cls[y * W + x];
         public CityClass At(Vector2 p) => At(Mathf.FloorToInt(p.x), Mathf.FloorToInt(p.y));
@@ -157,6 +159,7 @@ namespace DontSayHello.EditorTools.City
         public Vector2 startPixel = new Vector2(-1, -1), destinationPixel = new Vector2(-1, -1);
         public string environment = "?";
         public List<(Vector2 a, Vector2 b)> fixedBridges;
+        public float targetRoutePx = 0f;     // seeded towns: wanted walking route start -> office along the streets (px); 0 = farthest pair
         public float startWallInset = 24f;   // m: start / office at least this far inside the wall line   // seeded towns: bridges placed by the generator (px)
     }
 
@@ -253,14 +256,17 @@ namespace DontSayHello.EditorTools.City
 
         // ------------------------------------------------------------------ main
 
-        public static CityData Analyze(int W, int H, Color32[] px, AnalysisParams prm)
+        public static CityData Analyze(int W, int H, Color32[] px, AnalysisParams prm, byte[] preClassified = null)
         {
-            var d = new CityData { W = W, H = H, cls = new byte[W * H], environment = prm.environment };
+            var d = new CityData { W = W, H = H, cls = preClassified ?? new byte[W * H], environment = prm.environment };
             var t0 = DateTime.Now;
+            var sw = System.Diagnostics.Stopwatch.StartNew(); var tl = new System.Text.StringBuilder("analyse:");
+            void Mark(string what) { tl.Append($" {what} {sw.ElapsedMilliseconds / 1000f:0.00}"); sw.Restart(); }
 
             // 1. classify every pixel
             var cache = new Dictionary<int, byte>();
             bool hasWater = prm.palette.Exists(s => s.cls == CityClass.Water);
+            if (preClassified == null)
             for (int i = 0; i < px.Length; i++)
             {
                 var c = px[i];
@@ -276,6 +282,13 @@ namespace DontSayHello.EditorTools.City
                 d.cls[i] = k;
             }
             FillIgnored(d);
+            Mark("classify");
+            // centre lines only read the classes: trace road, wall and water skeletons on worker threads meanwhile
+            Graph gRoads = null, gWalls = null, gWater = null; float[] wallDT = null;
+            var lines = System.Threading.Tasks.Task.WhenAll(
+                System.Threading.Tasks.Task.Run(() => { var mk = Mask(d, CityClass.Road); var dt = DistanceTransform(mk, W, H); gRoads = SkeletonGraph(Thin(mk, W, H), W, H, dt, 3f); }),
+                System.Threading.Tasks.Task.Run(() => { var mk = Mask(d, CityClass.Wall); wallDT = DistanceTransform(mk, W, H); gWalls = SkeletonGraph(Thin(mk, W, H), W, H, wallDT, 4f); }),
+                System.Threading.Tasks.Task.Run(() => { var mk = Mask(d, CityClass.Water); var dt = DistanceTransform(mk, W, H); gWater = SkeletonGraph(Thin(mk, W, H), W, H, dt, 6f); }));
 
             // 2. city blocks: connected open/building areas not touching the image border
             var lab = new int[W * H];
@@ -328,6 +341,7 @@ namespace DontSayHello.EditorTools.City
                 d.blocks.Add(b);
             }
 
+            Mark("blocks");
             // 3. building shapes (inside blocks: kept for 'as drawn' mode; outside: farm houses, the market well)
             var blab = new int[W * H];
             var bcomps = Label(d, (k) => k == CityClass.Building, blab, false);
@@ -356,19 +370,14 @@ namespace DontSayHello.EditorTools.City
                 else d.houses.Add(shape);
             }
 
+            Mark("buildings");
             // 4. centre lines
-            var roadMask = Mask(d, CityClass.Road);
-            var roadDT = DistanceTransform(roadMask, W, H);
-            d.roads = SkeletonGraph(Thin(roadMask, W, H), W, H, roadDT, 3f);
-            var wallMask = Mask(d, CityClass.Wall);
-            var wallDT = DistanceTransform(wallMask, W, H);
-            d.walls = SkeletonGraph(Thin(wallMask, W, H), W, H, wallDT, 4f);
-            var waterMask = Mask(d, CityClass.Water);
-            var waterDT = DistanceTransform(waterMask, W, H);
-            d.water = SkeletonGraph(Thin(waterMask, W, H), W, H, waterDT, 6f);
+            lines.Wait();
+            d.roads = gRoads; d.walls = gWalls; d.water = gWater;
             d.roadWidthPx = MedianWidth(d.roads, 3f);
             d.wallWidthPx = MedianWidth(d.walls, 4f);
             FindTowers(d, wallDT);
+            Mark("centrelines");
 
             // 5. crop to the town (blocks + walls) plus a margin
             int x0 = W, y0 = H, x1 = 0, y1 = 0;
@@ -382,11 +391,14 @@ namespace DontSayHello.EditorTools.City
             // 6. bridges over the river (donjon paints the river over the streets), gaps where the wall covers a road
             if (prm.fixedBridges != null) d.bridges.AddRange(prm.fixedBridges); else FindBridges(d, prm.bridgeSpacing / d.mpp);
             ConnectGaps(d);
+            Mark("gaps");
             PickStartAndDestination(d, prm);
+            Mark("start");
 
             d.log.Add($"{d.environment} | {W}x{H} px | {d.blocks.Count} blocks (median {d.medianBlockArea:0} px) | {d.mpp:0.00} m/px");
             d.log.Add($"streets {d.roadWidthPx * d.mpp:0.0} m wide, {d.roads.edges.Count} segments | wall {d.walls.edges.Count} segments, {d.towers.Count} towers | {d.bridges.Count} bridges | {d.houses.Count} houses outside");
             d.log.Add($"town area {d.crop.width * d.mpp:0} x {d.crop.height * d.mpp:0} m | {(DateTime.Now - t0).TotalSeconds:0.0} s");
+            d.log.Add(tl.ToString());
             return d;
         }
 
@@ -559,34 +571,52 @@ namespace DontSayHello.EditorTools.City
             return dt;
         }
 
-        /// Zhang-Suen thinning.
+        /// Zhang-Suen thinning. Only border pixels can ever be deleted (an inner pixel has 8 neighbours set), so each
+        /// sub-iteration tests just the current border, which grows from the neighbours of what was deleted: the result
+        /// is identical to scanning the whole image, in a fraction of the time on big rasters.
         public static bool[] Thin(bool[] mask, int W, int H)
         {
             var m = (bool[])mask.Clone();
+            var stamp = new int[W * H];
+            int tick = 1;
+            var active = new List<int>();
+            for (int y = 1; y < H - 1; y++)
+                for (int x = 1; x < W - 1; x++)
+                {
+                    int i = y * W + x; if (!m[i]) continue;
+                    if (!m[i + 1] || !m[i - 1] || !m[i + W] || !m[i - W] || !m[i + W + 1] || !m[i + W - 1] || !m[i - W + 1] || !m[i - W - 1]) active.Add(i);
+                }
             var del = new List<int>();
-            bool changed = true;
+            var next = new List<int>();
             int iter = 0;
+            bool changed = true;
             while (changed && iter++ < 200)
             {
                 changed = false;
                 for (int step = 0; step < 2; step++)
                 {
                     del.Clear();
-                    for (int y = 1; y < H - 1; y++)
-                        for (int x = 1; x < W - 1; x++)
-                        {
-                            int i = y * W + x; if (!m[i]) continue;
-                            bool p2 = m[i + W], p3 = m[i + W + 1], p4 = m[i + 1], p5 = m[i - W + 1], p6 = m[i - W], p7 = m[i - W - 1], p8 = m[i - 1], p9 = m[i + W - 1];
-                            int b = (p2 ? 1 : 0) + (p3 ? 1 : 0) + (p4 ? 1 : 0) + (p5 ? 1 : 0) + (p6 ? 1 : 0) + (p7 ? 1 : 0) + (p8 ? 1 : 0) + (p9 ? 1 : 0);
-                            if (b < 2 || b > 6) continue;
-                            int a = (!p2 && p3 ? 1 : 0) + (!p3 && p4 ? 1 : 0) + (!p4 && p5 ? 1 : 0) + (!p5 && p6 ? 1 : 0) + (!p6 && p7 ? 1 : 0) + (!p7 && p8 ? 1 : 0) + (!p8 && p9 ? 1 : 0) + (!p9 && p2 ? 1 : 0);
-                            if (a != 1) continue;
-                            if (step == 0) { if (p2 && p4 && p6) continue; if (p4 && p6 && p8) continue; }
-                            else { if (p2 && p4 && p8) continue; if (p2 && p6 && p8) continue; }
-                            del.Add(i);
-                        }
+                    foreach (int i in active)
+                    {
+                        if (!m[i]) continue;
+                        bool p2 = m[i + W], p3 = m[i + W + 1], p4 = m[i + 1], p5 = m[i - W + 1], p6 = m[i - W], p7 = m[i - W - 1], p8 = m[i - 1], p9 = m[i + W - 1];
+                        int b = (p2 ? 1 : 0) + (p3 ? 1 : 0) + (p4 ? 1 : 0) + (p5 ? 1 : 0) + (p6 ? 1 : 0) + (p7 ? 1 : 0) + (p8 ? 1 : 0) + (p9 ? 1 : 0);
+                        if (b < 2 || b > 6) continue;
+                        int a = (!p2 && p3 ? 1 : 0) + (!p3 && p4 ? 1 : 0) + (!p4 && p5 ? 1 : 0) + (!p5 && p6 ? 1 : 0) + (!p6 && p7 ? 1 : 0) + (!p7 && p8 ? 1 : 0) + (!p8 && p9 ? 1 : 0) + (!p9 && p2 ? 1 : 0);
+                        if (a != 1) continue;
+                        if (step == 0) { if (p2 && p4 && p6) continue; if (p4 && p6 && p8) continue; }
+                        else { if (p2 && p4 && p8) continue; if (p2 && p6 && p8) continue; }
+                        del.Add(i);
+                    }
                     foreach (int i in del) m[i] = false;
-                    if (del.Count > 0) changed = true;
+                    if (del.Count == 0) continue;
+                    changed = true;
+                    // next border: surviving border pixels + set neighbours of the deleted ones (interior rows/cols only)
+                    tick++; next.Clear();
+                    void Push(int k) { int x = k % W, y = k / W; if (x < 1 || y < 1 || x >= W - 1 || y >= H - 1 || !m[k] || stamp[k] == tick) return; stamp[k] = tick; next.Add(k); }
+                    foreach (int i in active) Push(i);
+                    foreach (int i in del) { Push(i + 1); Push(i - 1); Push(i + W); Push(i - W); Push(i + W + 1); Push(i + W - 1); Push(i - W + 1); Push(i - W - 1); }
+                    var t = active; active = next; next = t;
                 }
             }
             return m;
@@ -916,7 +946,24 @@ namespace DontSayHello.EditorTools.City
                 var c = Vector2.zero; foreach (int i in cand) c += g.nodes[i]; c /= cand.Count;
                 int a = Nearest(c);
                 s = Farthest(g.Distances(a));
-                t = Farthest(g.Distances(s));
+                var ds = g.Distances(s);
+                t = Farthest(ds);
+                if (prm.targetRoutePx > 0f)
+                {
+                    // too short from here: start from the far end instead (double sweep ~ the town's longest route)
+                    if (ds[t] < prm.targetRoutePx * 0.97f) { int s2 = t; var d2 = g.Distances(s2); int t2 = Farthest(d2); if (d2[t2] > ds[t]) { s = s2; ds = d2; t = t2; } }
+                    // exact route length: the office goes where the street route from the start is closest to the target;
+                    // among routes within 3 % of it, the one farthest away as the crow flies (no doubling back)
+                    int best = -1; float bestErr = float.MaxValue, bestStraight = -1f;
+                    foreach (int i in cand)
+                    {
+                        if (float.IsInfinity(ds[i])) continue;
+                        float err = Mathf.Abs(ds[i] - prm.targetRoutePx), straight = (g.nodes[i] - g.nodes[s]).magnitude;
+                        bool okI = err <= prm.targetRoutePx * 0.03f, okB = bestErr <= prm.targetRoutePx * 0.03f;
+                        if (best < 0 || (okI && (!okB || straight > bestStraight)) || (!okI && !okB && err < bestErr)) { best = i; bestErr = err; bestStraight = straight; }
+                    }
+                    if (best >= 0) t = best;
+                }
             }
             d.start = g.nodes[s];
             d.destination = g.nodes[t];

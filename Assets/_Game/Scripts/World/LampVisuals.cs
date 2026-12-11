@@ -173,6 +173,11 @@ namespace DontSayHello
             }
         }
 
+        /// Copies of the lamp glow / light pool materials and the shared quad, for other light sprites (car headlights).
+        public static Material NewGlowMaterial() { EnsureShared(); return glowMat != null ? new Material(glowMat) { name = "Glow copy (runtime)" } : null; }
+        public static Material NewPoolMaterial() { EnsureShared(); return poolMat != null ? new Material(poolMat) { name = "Pool copy (runtime)" } : null; }
+        public static Mesh SharedQuad { get { EnsureShared(); return quad; } }
+
         static void EnsureShared()
         {
             if (quad == null)

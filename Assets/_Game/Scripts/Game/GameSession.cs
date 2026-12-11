@@ -7,7 +7,7 @@ namespace DontSayHello
     /// One run in a generated town: counts the distance walked, and when the stalker gets you plays the death as a real
     /// in-world sequence (all made in code): you drop to your knees and look down at your blood spreading on the asphalt,
     /// your head jerks up to him standing over you, he stabs you again three times (his sprite's stab animation; blood spray, flash,
-    /// stinger, knock-back, blood on the lens), you sag, black, GAME OVER with the stats, New Game / Exit.
+    /// stinger, knock-back, blood on the lens), you sag, black, GAME OVER with the stats, Back to Menu / Exit Game.
     public partial class GameSession : MonoBehaviour
     {
         public static GameSession Instance { get; private set; }
@@ -18,7 +18,7 @@ namespace DontSayHello
         /// Seconds into the death sequence (for tests).
         public float DeathT { get; private set; }
 
-        enum Phase { Playing, Dying, Winning, Black, Over }
+        enum Phase { Playing, Dying, Winning, Note, Black, Over }
         bool won;
         Phase phase;
         /// Only while you are walking around (not during the death, the win or the end screens).
@@ -56,8 +56,9 @@ namespace DontSayHello
         /// The stalker reached you.
         public void Die()
         {
-            if (phase != Phase.Playing) return;
+            if (phase != Phase.Playing || Blackout.Active) return;   // never die while blacked out / coming to
             survived = GameStats.Survived; distance = GameStats.distance;
+            GameStats.causeOfDeath = "Stabbed";
             phase = Phase.Dying; phaseT = 0f;
             StartCoroutine(Death());
         }
@@ -192,7 +193,7 @@ namespace DontSayHello
         /// The pool lying flat on the ground; SetFrame steps through the growth frames.
         class Pool
         {
-            public Material mat; public Texture2D[] frames; int shown = -1;
+            public Material mat; public Texture2D[] frames; public Transform tr; int shown = -1;
             public void SetFrame(int i)
             {
                 if (i == shown || frames[i] == null) return;
@@ -215,7 +216,7 @@ namespace DontSayHello
             if (m.HasProperty("_AlphaClip")) m.SetFloat("_AlphaClip", 1f);
             if (m.HasProperty("_Cutoff")) m.SetFloat("_Cutoff", 0.5f);
             var r = go.GetComponent<MeshRenderer>(); r.sharedMaterial = m; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            var pool = new Pool { mat = m, frames = frames };
+            var pool = new Pool { mat = m, frames = frames, tr = go.transform };
             pool.SetFrame(0);
             return pool;
         }
@@ -296,6 +297,18 @@ namespace DontSayHello
             GUI.depth = -900;
             float W = Screen.width, H = Screen.height;
             if (phase == Phase.Winning) { if (fade > 0f) MenuGUI.Black(fade); return; }
+            if (phase == Phase.Note)
+            {   // the ending line, in the subtitle look, on black
+                MenuGUI.Black();
+                float a = Mathf.Clamp01(phaseT / 0.3f) * Mathf.Clamp01((NoteSeconds - phaseT) / 0.4f);
+                var st = MenuGUI.Subtitle; var c0 = GUI.color; float su = MenuGUI.U;
+                var r = new Rect(0f, H - (120f + 90f) * su, W, 90f * su);
+                GUI.color = new Color(0f, 0f, 0f, a); GUI.Label(new Rect(r.x + 2f * su, r.y + 2f * su, r.width, r.height), winNote, st);
+                GUI.color = new Color(1f, 1f, 1f, a); GUI.Label(r, winNote, st);
+                GUI.color = c0;
+                return;
+            }
+            if (phase == Phase.Dying && carDeath) { if (slamGlare > 0f && fade <= 0f) MenuGUI.White(slamGlare); if (fade > 0f) MenuGUI.Black(fade); return; }   // car: no red tint, no lens blood
             if (phase == Phase.Dying)
             {
                 var c = GUI.color;
@@ -307,7 +320,7 @@ namespace DontSayHello
                 return;
             }
             MenuGUI.Black();
-            MenuGUI.Centered(phase == Phase.Black ? 300 : 110, 90, won ? "YOU WIN" : "GAME OVER", MenuGUI.Title);
+            MenuGUI.Centered(phase == Phase.Black ? 300 : 110, 90, won ? winTitle : "GAME OVER", MenuGUI.Title);
             if (phase != Phase.Over) return;
             int m = (int)(survived / 60f), s = (int)(survived % 60f);
             string stats =
@@ -315,16 +328,24 @@ namespace DontSayHello
                 $"Distance walked    {distance:0} m\n" +
                 $"Cigarettes smoked  {GameStats.cigarettes}\n" +
                 $"Cigarettes found   {GameStats.found}\n" +
+                $"Energy drinks used {GameStats.drinks}\n" +
                 $"Times chased       {GameStats.chases}\n" +
                 $"Sightings          {GameStats.sightings}\n" +
-                $"Town               {CityRuntime.Size}, seed {CityRuntime.SeedLabel}";
+                $"Blackouts          {GameStats.blackouts}\n" +
+                $"Town               {CityRuntime.Size}, seed {CityRuntime.SeedLabel}\n" +
+                $"Difficulty         {Difficulty.Name}" +
+                (!won && !string.IsNullOrEmpty(GameStats.causeOfDeath) ? $"\nCause of death     {GameStats.causeOfDeath}" : "") +
+                (won ? $"\nEnding             {endingName}" : "");
             float u = MenuGUI.U, w = 520f * u;
-            GUI.Label(new Rect((W - w) * 0.5f, 220f * u, w, 290f * u), stats, MenuGUI.Text);
-            if (MenuGUI.Item(520, "New Game"))
+            GUI.Label(new Rect((W - w) * 0.5f, 200f * u, w, 340f * u), stats, MenuGUI.Text);
+            if (MenuGUI.Item(520, "Back to Menu"))
             {
-                Time.timeScale = 1f;
-                CityRuntime.NextSeed = null;
-                SceneManager.LoadScene(SceneManager.GetActiveScene().name);
+                // the scene change tears the town down (streamer threads, NavMesh, stalker, phone, audio);
+                // RunState.Reset clears the statics when the next town starts
+                Time.timeScale = 1f; AudioListener.pause = false;
+                CityRuntime.NextSeed = null; CityRuntime.SeedText = null;
+                MenuGUI.FreeCursor(); MenuGUI.ResetNav();
+                SceneManager.LoadScene("MainMenu");
             }
             if (MenuGUI.Item(580, "Exit Game")) MenuGUI.Quit();
         }

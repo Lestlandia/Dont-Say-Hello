@@ -23,7 +23,7 @@ Snow                (empty GameObject + SnowFollower)
 - Use the **DontSayHello/PS1 Lit** shader on world materials to get vertex wobble, warped textures and the fog.
 - Mood reference: a night with falling snow and fog, but no snow lying on the ground. The streetlamps are orange sodium lamps: try a Point or Spot Light with colour around (1, 0.6, 0.25) and a LightZone trigger under each one. The default fog is dense and pale grey-white (#C8CCD0, exponential-squared, about 30 m visibility); tune Fog Color and Fog Density on PS1Camera.
 
-Controls: WASD to move, Shift to sprint, C or Ctrl to creep, mouse to look, E to interact, F to smoke, Tab for the phone (R shows the "Recalculating" banner while it is up), the key left of 1 (^ on a German keyboard) for the dev console, Esc to free the mouse (click to lock it again).
+Controls: WASD to move, Shift to sprint, C or Ctrl to creep, mouse to look, E to interact, F to smoke, R to drink a Crimson Stag energy drink, Tab for the phone, the key left of 1 (^ on a German keyboard) for the dev console, Esc to free the mouse (click to lock it again).
 
 ## Player
 
@@ -44,6 +44,8 @@ Controls: WASD to move, Shift to sprint, C or Ctrl to creep, mouse to look, E to
 **DarkZone**: for darkness; it slowly lowers sanity (−1/s by default). The setup is the same as LightZone: a trigger collider plus DarkZone. Overlapping zones add their rates together. (**SanityZone** is the base class, which you can use directly with any rate.)
 
 **CigarettePack**: press E on it to get `amount` cigarettes. It comes back after `respawnSeconds`, so you can test repeatedly. Put it on any object with a collider (a small cube works). **Respawner** is a helper it creates automatically.
+
+**CrimsonStag**: an energy drink can. The generated towns stand one in 40% of the stalker alleys, just inside the mouth by the clear wall (CityMesher.PlaceDrinks); it is a little pale and glints every few seconds so it shows in the dark. Press E to pick it up (you can carry 2); press R (Energy drink, rebindable) to drink one: for 20 s sprinting costs no stamina, nothing lowers sanity and you can't black out. The HUD shows the can and its count next to the cigarettes while you carry one. Console: `drink [n]`, `drinks [tp]`.
 
 **SnowFollower**: snow that falls around the player and disappears when it hits colliders. Put it on an empty GameObject, but not as a child of the player. It creates its own particle system and flake texture. **For builds**, assign a URP *Particles/Unlit* material to `material`, because the fallback looks the shader up by name and that shader can be left out of a build.
 
@@ -73,13 +75,13 @@ Controls: WASD to move, Shift to sprint, C or Ctrl to creep, mouse to look, E to
 
 ## Stalker AI
 
-**Build AI Test Scene** (menu **Don't Say Hello > Build AI Test Scene**) generates `Scenes/AITestScene.unity`. It has a 3×3 grid of city blocks with 7 dark dead-end alleys, about 14 dark recessed doorways and 14 building-corner spawn points, and the real corner: a park fence with two stone gate pillars, the stalker frozen on the corner, a zebra crossing, and a ramp up to a raised lane with parked cars. A green SAFE door at the far end (on the phone's route) ends a chase. Debug: console commands `spawn`, `chase`, `reset`, `director`; `hud` shows the stalker and director state.
+**Build AI Test Scene** (menu **Don't Say Hello > Build AI Test Scene**) generates `Scenes/AITestScene.unity`. It has a 3×3 grid of city blocks with 7 dark dead-end alleys, about 14 dark recessed doorways and 14 building-corner spawn points, and the real corner: a park fence with two stone gate pillars, the stalker frozen on the corner, a zebra crossing, and a ramp up to a raised lane with parked cars. A green SAFE door at the far end (on the phone's route) ends a chase. Debug: console commands `spawn`, `chase`, `reset`, `director`; `dbg` shows the stalker and director state.
 
 **StalkerAI**: his brain. Put it on the stalker next to StalkerBillboard; it adds a NavMeshAgent at runtime, so he never walks through buildings. The states are:
 - *Frozen*: stands still and never moves while seen.
 - *FollowUnseen*: closes in only while you're not looking and freezes the instant you look. If you look back and he's within **Chase Trigger Distance**, he switches to *Chase*.
 - *Chase*: runs at you even while watched. The speed is rubber-banded between **Chase Speed Near** and **Chase Speed Far**: sprint 6 m/s beats near speed 4.9, but stamina runs out.
-- *Lost* (he gives up and dissolves into the fog, then the director waits its cooldown): each time you break his line of sight for **LOS Lost Delay** (1 s) he rolls once, with a **Despawn Chance** of 1 in 3. If that roll fails, the next roll only happens after he has seen you again and you break sight again. He also always gives up beyond **Give Up Distance** (30 m), or when you reach a SafeZone. The `hud` overlay shows the out-of-sight timer and the last roll.
+- *Lost* (he gives up and dissolves into the fog, then the director waits its cooldown): each time you break his line of sight for **LOS Lost Delay** (1 s) he rolls once, with a **Despawn Chance** of 1 in 3. If that roll fails, the next roll only happens after he has seen you again and you break sight again. He also always gives up beyond **Give Up Distance** (30 m), or when you reach a SafeZone. The `dbg` debug HUD shows the out-of-sight timer and the last roll.
 - *Caught*: −40 sanity, then you respawn at **Checkpoint**.
 
 Look detection uses the camera frustum, an angle from the view centre and a line-of-sight raycast; walls and cars block it. Seeing him drains sanity, and a chase drains it faster. The audio slots are **Stingers** (jumpscares: one picked at random, never the same twice in a row, when you spot him in an encounter and when a chase starts; toggles Stinger On Spotted / Stinger On Chase Start) and **Footsteps Behind** (while he follows unseen). The very first time you see him in a session (standing still) plays no stinger; his first chase start does. In the editor an empty Stingers list fills itself from `Audio/SFX/stinger*`. The events are onSpotted, onChaseStart, onCaught and onLost.
@@ -99,6 +101,7 @@ Look detection uses the camera frustum, an angle from the view centre and a line
 - *Deeper*: the same, but far back in the alley.
 - *Crossing*: he walks across the street to the paired alley.
 - *Behind*: he appears behind you and follows unseen.
+- *Right Behind* (director, after the first chase): turn round fast (a look-back of at least `lookBackSnap` 55 deg within `lookBackWindow` 0.4 s) and he spawns `lookBackSpawnAngle` 60 deg into the turn, so he's standing right behind you when you finish it. The debug HUD logs "Right Behind: armed / look-back blocked (why) / fired". Console `spawn behind` skips the first-chase gate and cooldowns. `unlock_postchase` marks the first chase as done (everything unlocked) without playing it.
 - *Emerge*: he steps out of an alley, and getting close starts a chase.
 
 Optionally (**Lamp Flicker Warning**, off by default) it flickers the nearest lamp before he appears. It pauses while a ScriptedEncounter is running.
@@ -139,7 +142,7 @@ Crossfades: Start Fade 2.5 s, To Chase 0.5 s, From Chase 3 s, other 1.5 s; Volum
 - Street lamps have no per-frame script of their own: `World/LampManager.cs` (created automatically) keeps a grid of all lamps and only updates the ones near the camera. Light pool + glow within **Visual Radius** (90 m), the real point Light only within **Light Radius** (45 m; fog hides lighting beyond that), every other lamp's light off on Low. In the 1,300-lamp sample city this took the main thread from about 2.2 ms to 0.7 ms (lamp scripts 0.96 ms -> 0.01 ms, culling 0.29 -> 0.09 ms).
 - Generated cities: about 1.27M vertices in total, but the 80 m view distance (70 m on Low) with the fog means a frame draws only about 80 batches / 45k vertices, so no LODs or occlusion culling are needed.
 - `Core/GameQuality.cs`: console `quality low|medium|high` (remembered). Low = 180-line render, a third of the snow, every other street lamp light off (LampManager), view distance 70 m (fog hides it). VSync is on.
-- `Core/PerfStats.cs`: the `hud` overlay and console `fps` show FPS, average and worst frame time, main-thread time, draw calls and GC per frame.
+- `Core/PerfStats.cs`: the `dbg` debug HUD and console `fps` show FPS, average and worst frame time, main-thread time, draw calls and GC per frame.
 - The editor is much slower than a build, especially with the Scene view open while playing. Judge performance in a build (File > Build Profiles > Development Build).
 
 ## Dev console
@@ -149,7 +152,7 @@ Crossfades: Start Fade 2.5 s, To Chase 0.5 s, From Chase 3 s, other 1.5 s; Volum
 | Command | What it does |
 |---|---|
 | help / clear | list commands / clear the log |
-| hud | debug overlay on/off |
+| dbg | debug HUD on/off (old name `hud` still works) |
 | ps1 | PS1 look on/off |
 | spawn [glimpse\|deeper\|emerge\|waiting\|shadow\|echo] | force an encounter (no type = random at the nearest spawn point out of view) |
 | chase / despawn / stalker | force a chase / remove him / print his state |
@@ -170,7 +173,7 @@ All old F-key shortcuts are gone.
 
 ## UI
 
-**HUD**: put it on any GameObject. It creates its own overlay canvas showing sanity and stamina bars (a red mark shows the stamina maximum lowered by sanity), the cigarette count, the interaction prompt and messages in the centre of the screen. The console command `hud` toggles a debug overlay with movement mode, speed, step noise, the nearest NoiseListener's level, sanity rate, stamina, smoking phase, PS1 and glitch state, FPS and a short event log. Any script can call `HUD.ShowMessage("text", seconds)` or `HUD.Log("text")`.
+**HUD**: put it on any GameObject. It creates its own overlay canvas showing sanity and stamina bars (a red mark shows the stamina maximum lowered by sanity), the cigarette count, the interaction prompt and messages in the centre of the screen. The console command `dbg` toggles a debug overlay with movement mode, speed, step noise, the nearest NoiseListener's level, sanity rate, stamina, smoking phase, PS1 and glitch state, FPS and a short event log. Any script can call `HUD.ShowMessage("text", seconds)` or `HUD.Log("text")`.
 
 **Subtitles** (`UI/Subtitles.cs`): monochrome lines bottom centre above the HUD in the game's pixel font (no portraits or names). Any script: `Subtitles.Say("Hello?", 1.5f); Subtitles.Say("...", 2f, Subtitles.Dim);`. Lines queue and play one after another; `Subtitles.Busy`, `Subtitles.Clear()`. It creates itself when first used; put it on a GameObject to change **Pixel Scale** / **Bottom Offset** / **Fade**.
 
@@ -186,6 +189,12 @@ All old F-key shortcuts are gone.
 - The dev console only exists in the editor and in Development Builds.
 
 ## HUD meters
+- **Current HUD: `UI/StatusHud.cs`** (approved D1 design), drawn by `HUD.DrawStatus()` into a PixelCanvas at a whole-number
+  scale (3 at 1080p, 4 at 1440p), bottom-left, `HUD.statusMargin` art pixels from the corner: cigarette glyph + "xN" on top,
+  brain glyph + 25-block sanity bar, runner glyph + 25-block stamina bar (blocks above the current stamina cap stay dark).
+  Greys only (lit 225, rim 200, fill 150, dim 58, outline 10). It only repaints when a value changes; hidden while the game
+  can't pause (menus, death). No burn % (that's in the debug HUD's Smoking line). The old BlockMeter PNG meters below are
+  kept but unused (`HUD.legacyMeters` = false).
 - `UI/BlockMeter.cs`: icon + frame + blocks, using the art in `Sprites/Resources/Hud` (bar.png 192x32, bar_bloock.png 4x28, icons 32x32).
   Blocks are 8 px wide (blockWidth, 9-sliced so the bevel stays 1 px): 23 blocks across the 188 px inside, 2 px margin each side. They just switch off/on, no flash or blink (popTime, lowWarning = 0).
 - HUD: bottom-left, stamina below, sanity above, cigarettes text on top. Own canvas, whole-number pixel scale
@@ -261,3 +270,6 @@ Every stinger (`StalkerAI.PlayStinger`: spotted, chase start, lamp camp, GPS gho
 (shake, blocks jumping sideways, tearing, ghosting, scanlines) while the brights turn red (black -> red -> light red), fading out.
 The stalker stays clean black. No stinger = no effect. Sliders on the camera's JumpscareFX (added automatically if missing):
 duration, hold, glitch, blocks, red, shake, scanlines. Console: `jumpscare [0-1]`.
+
+**CarEvent** (added to the generated town by CityRuntime, next to RareEvents): stand in the middle of the street (asphalt; not the sidewalk, curb, park ground or a bridge) for `Difficulty.CarRoadSeconds` of the last 25 s (Restless 16 / Insomniac 12 / Incubus 9) and a roll (`CarChance` 1/3, 1/2, 2/3) may send a car. 90 s cooldown after a car or a failed roll. Only after the first chase; never while the stalker is out, in a blackout, during another event or within 40 m of the office. The car (`MovingCar`, pure logic in `CarCore.cs`: `RoadMeter`, `DriveGraph`, `CarPlanner`, `CarBrain`) follows the street graph for its whole life: it starts 50-90 m away by road in a side street, out of view and hidden, turns into your street, passes you, drives on to the next junction at least 12 m past you that has a real side street (45-135 degrees, at least 30 m long), turns off and drives 45 m down it. No such junction within ~110 m: it goes straight on and leaves out of view before the street ends. It never drives past the end of its planned road. **It never brakes**: it keeps `CarStreetKmh` (52 / 58 / 64) the whole way, corners included (rounded as wide as the street allows: 9, 7, 5 or 3 m). The whole drive line (spawn to the end of the exit street, every 0.5 m) must be clear: no parked car, kiosk, post, wall or building in the car's body box and all four wheels on asphalt, else another route or no car. It honks while you're on the road ahead of it by road (round its corner too) from `max(40 m, 3 s at its speed)`; the tyre screech plays when it's too close to miss you (sound only, no slowing). The swept hit test (15 cm steps along its and your motion) makes the hit frame-rate independent. Step onto the sidewalk and it passes; it despawns once it's turned off and out of view (or lost in the fog > 45 m). Hit (`GameSession.DieByCar`, GameSession.Car.cs): the crash sound at once, a 0.2 s slice of the hit (`CarSlam`: head whipped sideways, never up, rolling, a time-based shake, headlight glare), a hard cut to black, 2 s of black with a faint ringing, then about 5.6 s of coming to: lying on the road at 13 cm, hazy (PS1Present `_Haze`: blur, drifting double image, vignette), drifting, muffled heartbeat and breath, your blood spreading; the car is gone (it never stopped). Vision fades out, 1 s black, GAME OVER with "Cause of death: Hit by a car". Headlights are two real spot lights, lit per pixel in PS1 Lit (8 bands + ordered dither), plus emissive faces, glow sprites and faint beam cones; grey tail lights. Console: `car` (meter/state), `spawn car`.
+Placeholder sounds (code-made in ProcAudio, replace with recordings later): CarHonk, CarHonkLong, CarEngine (loop), CarScreech (loop), CarImpact, BodyThud, CarCrash (the hit), EarRing (loop, the black), SlowHeartbeat (loop, the wake-up).

@@ -71,7 +71,28 @@ namespace DontSayHello
         public static void ApplyFrameRate()
         {
             QualitySettings.vSyncCount = VSync ? 1 : 0;
-            Application.targetFrameRate = VSync || Caps[Cap] == 0 ? -1 : Caps[Cap];
+            Application.targetFrameRate = TargetFps(InMenu);
+        }
+
+        /// A menu is on screen (MenuGUI.Begin was called this frame or the last two). Menus are a few labels: without
+        /// VSync and without a cap they ran at thousands of FPS, and on Linux (X11 under a Wayland compositor) that
+        /// starves the compositor and the input path, so the hover highlight trailed the mouse. Menus never run faster
+        /// than the monitor; the game itself keeps the player's setting.
+        public static bool InMenu => Time.frameCount - MenuGUI.LastBeginFrame <= 2;
+        static int TargetFps(bool menu)
+        {
+            int cap = Caps[Cap];
+            if (VSync) return -1;
+            if (!menu) return cap == 0 ? -1 : cap;
+            int hz = Mathf.RoundToInt((float)Screen.currentResolution.refreshRateRatio.value);
+            if (hz < 30) hz = 60;
+            return cap == 0 ? hz : Mathf.Min(cap, hz);
+        }
+        /// Called every frame by MenuGUI's pacer: switches between the menu and the game frame limit.
+        public static void UpdateFrameLimit()
+        {
+            int want = TargetFps(InMenu);
+            if (Application.targetFrameRate != want) Application.targetFrameRate = want;
         }
 
         public static void Save()

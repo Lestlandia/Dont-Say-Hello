@@ -21,6 +21,8 @@ namespace DontSayHello
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics() { Paused = false; instance = null; }
+        /// A new run never starts paused or with the listener paused (RunState.Reset).
+        public static void ResetRun() { Paused = false; AudioListener.pause = false; Time.timeScale = 1f; }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Bootstrap()

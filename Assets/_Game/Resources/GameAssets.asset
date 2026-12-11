@@ -36,5 +36,8 @@ MonoBehaviour:
   - {fileID: 8300000, guid: c4d5cc030fb63326183edda677fac8ca, type: 3}
   officeDoor: {fileID: 8300000, guid: 41924335cbc6f492c97845636d758f6f, type: 3}
   blindsClose: {fileID: 8300000, guid: e877bf3908e4570d3a2f590bafa6b3b1, type: 3}
+  phoneBoot: {fileID: 8300000, guid: e7f3de9bea4d4f3d81cd01aafced48c1, type: 3}
+  phoneRing: {fileID: 8300000, guid: cb482a1c1fe44d76829cfc51147dc853, type: 3}
+  dogBark: {fileID: 8300000, guid: 9006149af80240309123396331989ea4, type: 3}
   snowMaterial: {fileID: 2100000, guid: d44dca2ee2a3250f4a8c617aa0ad69c1, type: 2}
   font: {fileID: 12800000, guid: 1252628d0c01876be8f366ec169c3361, type: 3}

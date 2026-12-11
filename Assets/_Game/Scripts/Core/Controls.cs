@@ -5,12 +5,13 @@ namespace DontSayHello
 {
     /// Rebindable keyboard / mouse controls (Options > Controls). One button action per entry, made in code;
     /// overrides are saved to PlayerPrefs and loaded the first time anything asks. Gamepad buttons stay fixed in
-    /// the scripts that read them. Esc (free mouse / cancel) and ^ (dev console) are not rebindable.
+    /// the scripts that read them. Esc (free mouse / cancel) and ^ (dev console in development builds) are not rebindable.
+    /// Console (X) opens the developer console when Options > Developer console is on. Energy drink (R) drinks a Crimson Stag.
     public static class Controls
     {
-        public enum Act { Forward, Back, Left, Right, Sprint, Sneak, Interact, Smoke, Phone }
-        public static readonly string[] Names = { "Move forward", "Move back", "Move left", "Move right", "Sprint", "Sneak", "Interact", "Smoke", "Phone" };
-        static readonly string[] Defaults = { "<Keyboard>/w", "<Keyboard>/s", "<Keyboard>/a", "<Keyboard>/d", "<Keyboard>/leftShift", "<Keyboard>/c", "<Keyboard>/e", "<Keyboard>/f", "<Keyboard>/tab" };
+        public enum Act { Forward, Back, Left, Right, Sprint, Sneak, Interact, Smoke, UseDrink, Phone, PhoneDestination, Console }
+        public static readonly string[] Names = { "Move forward", "Move back", "Move left", "Move right", "Sprint", "Sneak", "Interact", "Smoke", "Energy drink", "Phone", "Phone: switch destination", "Developer console" };
+        static readonly string[] Defaults = { "<Keyboard>/w", "<Keyboard>/s", "<Keyboard>/a", "<Keyboard>/d", "<Keyboard>/leftShift", "<Keyboard>/c", "<Keyboard>/e", "<Keyboard>/f", "<Keyboard>/r", "<Keyboard>/tab", "<Keyboard>/q", "<Keyboard>/x" };
         const string Pref = "controls.bindings";
 
         static InputActionMap map;
@@ -47,6 +48,8 @@ namespace DontSayHello
 
         public static bool Held(Act a) { Ensure(); return !Rebinding && !PauseMenu.Paused && acts[(int)a].IsPressed(); }
         public static bool Pressed(Act a) { Ensure(); return !Rebinding && !PauseMenu.Paused && acts[(int)a].WasPressedThisFrame(); }
+        /// Pressed even in the pause menu (the console key).
+        public static bool PressedAnyState(Act a) { Ensure(); return !Rebinding && acts[(int)a].WasPressedThisFrame(); }
 
         /// Display name of the current key ("E", "Tab", "Left Shift", "LMB").
         public static string KeyName(Act a) => KeyName((int)a);

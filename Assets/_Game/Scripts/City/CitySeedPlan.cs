@@ -7,10 +7,12 @@ namespace DontSayHello.EditorTools.City
     public class SeedPlan
     {
         public int seed, W, H;
-        public Color32[] px;
+        public Color32[] px;       // only for image export; the analysis reads cls directly
+        public byte[] cls;
         public AnalysisParams prm;
         public readonly List<List<Vector2>> plazas = new List<List<Vector2>>();
         public string summary;
+        public List<Vector2> riverPts; public float riverHalf;
     }
 
     /// Seeded town generator: a convex town wall (the Stadtbahn viaduct), a ring street inside it, Voronoi blocks
@@ -25,6 +27,9 @@ namespace DontSayHello.EditorTools.City
         const float WallT = 8f;            // drawn wall band
         const float Quay = 9f;             // street along each river bank
 
+        /// Walking route start -> office per size (m).
+        public static float RouteTarget(int size) => size >= 4 ? 5500f : size == 3 ? 3750f : size == 2 ? 2500f : size == 1 ? 1750f : 1000f;
+
         /// size: 0 small, 1 medium, 2 big, 3 giant, 4 gargantuan.
         public static SeedPlan Make(int seed, int size = 0)
         {
@@ -32,8 +37,11 @@ namespace DontSayHello.EditorTools.City
             float F(float a, float b) => a + (float)rng.NextDouble() * (b - a);
             var plan = new SeedPlan { seed = seed };
 
-            // town wall radius per size: Small, Medium, Big, Giant (~1.5x Big's area), Gargantuan (~2.5x Big's area)
-            float R = size >= 4 ? F(790f, 917f) : size == 3 ? F(612f, 710f) : size == 2 ? F(500f, 580f) : size == 1 ? F(400f, 470f) : F(310f, 370f), margin = 90f;
+            // sizes are walking routes start -> office (owner's targets, round towns): Small 1 km, Medium 1.75 km, Big 2.5 km,
+            // Giant 3.75 km, Gargantuan 5.5 km. The farthest street route across a round town is ~2.4-2.5x its radius, so the
+            // radius gives a little more than the target and the analysis places the office at the exact route length.
+            float route = RouteTarget(size);
+            float R = route / (size == 0 ? 2.1f : size == 1 ? 2.3f : 2.38f) * F(0.98f, 1.04f), margin = 90f;   // small towns: relatively longer detours
             int W = Mathf.CeilToInt(2f * (R * 1.1f + margin)), H = W;
             plan.W = W; plan.H = H;
             var C = new Vector2(W * 0.5f, H * 0.5f);
@@ -143,34 +151,37 @@ namespace DontSayHello.EditorTools.City
 
             // ---- paint: outside = open country, wall band, ring street, blocks
             for (int i = 0; i < cls.Length; i++) cls[i] = (byte)CityClass.Open;
-            int bx0 = Mathf.Max(0, Mathf.FloorToInt(C.x - R * 1.15f)), bx1 = Mathf.Min(W - 1, Mathf.CeilToInt(C.x + R * 1.15f));
-            for (int y = bx0; y <= bx1; y++)
-                for (int x = bx0; x <= bx1; x++)
-                {
-                    var p = new Vector2(x + 0.5f, y + 0.5f);
-                    if (!Poly.InConvex(wall, p)) continue;
-                    float dw = float.MaxValue;
-                    for (int e = 0; e < wall.Count; e++) dw = Mathf.Min(dw, Poly.DistToSeg(p, wall[e], wall[(e + 1) % wall.Count]));
-                    cls[y * W + x] = (byte)(dw < WallT ? CityClass.Wall : CityClass.Road);
-                }
+            // scanlines (convex outlines): wall band = inside the wall but not inside the wall inset by WallT
+            var wallIn = Poly.InsetConvex(wall, WallT);
+            for (int y = 0; y < H; y++)
+            {
+                if (!Span(wall, y, W, out int xa, out int xb)) continue;
+                bool hasIn = Span(wallIn, y, W, out int ia, out int ib);
+                for (int x = xa; x <= xb; x++) cls[y * W + x] = (byte)(hasIn && x >= ia && x <= ib ? CityClass.Road : CityClass.Wall);
+            }
             for (int i = 0; i < sites.Count; i++)
             {
                 var cell = cells[i];
                 if (cell.Count < 3 || kind[i] == 1) continue;
-                Vector2 cmn = cell[0], cmx = cell[0];
-                foreach (var p in cell) { cmn = Vector2.Min(cmn, p); cmx = Vector2.Max(cmx, p); }
-                for (int y = Mathf.Max(0, (int)cmn.y); y <= Mathf.Min(H - 1, (int)cmx.y + 1); y++)
-                    for (int x = Mathf.Max(0, (int)cmn.x); x <= Mathf.Min(W - 1, (int)cmx.x + 1); x++)
+                // distance to the cell edge via insets (convex): < halfS street (left as road), house band halfS+3 .. halfS+15
+                var lot = Poly.InsetConvex(cell, halfS);
+                if (lot.Count < 3) continue;
+                var bandOut = kind[i] == 0 ? Poly.InsetConvex(cell, halfS + 3f) : null;
+                var bandIn = kind[i] == 0 ? Poly.InsetConvex(cell, halfS + 15f) : null;
+                float ymin = float.MaxValue, ymax = float.MinValue;
+                foreach (var p in lot) { ymin = Mathf.Min(ymin, p.y); ymax = Mathf.Max(ymax, p.y); }
+                for (int y = Mathf.Max(0, (int)ymin - 1); y <= Mathf.Min(H - 1, (int)ymax + 1); y++)
+                {
+                    if (!Span(lot, y, W, out int xa, out int xb)) continue;
+                    int oa = 1, ob = 0, na = 1, nb = 0;
+                    if (bandOut == null || bandOut.Count < 3 || !Span(bandOut, y, W, out oa, out ob)) { oa = 1; ob = 0; }
+                    if (bandIn == null || bandIn.Count < 3 || !Span(bandIn, y, W, out na, out nb)) { na = 1; nb = 0; }
+                    for (int x = xa; x <= xb; x++)
                     {
-                        var p = new Vector2(x + 0.5f, y + 0.5f);
-                        if (!Poly.InConvex(cell, p)) continue;
-                        float de = float.MaxValue;
-                        for (int e = 0; e < cell.Count; e++) de = Mathf.Min(de, Poly.DistToSeg(p, cell[e], cell[(e + 1) % cell.Count]));
-                        if (de < halfS) continue;   // street
-                        bool house = kind[i] == 0 && de > halfS + 3f && de < halfS + 15f;
+                        bool house = x >= oa && x <= ob && !(x >= na && x <= nb);
                         cls[y * W + x] = (byte)(house ? CityClass.Building : CityClass.Open);
                     }
-                if (kind[i] == 2) { }   // park block: open ground only (CityAnalysis calls it a park)
+                }
             }
 
             // ---- bridges: where a street meets the river, spaced out, away from the wall
@@ -263,17 +274,8 @@ namespace DontSayHello.EditorTools.City
                     if (pl.Count >= 3 && Poly.SignedArea(pl) > 400f) plan.plazas.Add(pl);
                 }
 
-            var px = new Color32[W * H];
-            for (int i = 0; i < px.Length; i++)
-                switch ((CityClass)cls[i])
-                {
-                    case CityClass.Road: px[i] = CRoad; break;
-                    case CityClass.Building: px[i] = CBuilding; break;
-                    case CityClass.Wall: px[i] = CWall; break;
-                    case CityClass.Water: px[i] = CWater; break;
-                    default: px[i] = COpen; break;
-                }
-            plan.px = px;
+            plan.cls = cls;
+            if (river) { plan.riverPts = riverPts; plan.riverHalf = riverHalf; }
             plan.prm = new AnalysisParams
             {
                 palette = new List<CityImportProfile.Swatch>
@@ -284,19 +286,38 @@ namespace DontSayHello.EditorTools.City
                     new CityImportProfile.Swatch { color = CWall, cls = CityClass.Wall },
                     new CityImportProfile.Swatch { color = CWater, cls = CityClass.Water },
                 },
-                metresPerPixel = 1f, cropMargin = 30f, environment = "Seeded", fixedBridges = bridges,
+                metresPerPixel = 1f, cropMargin = 30f, environment = "Seeded", fixedBridges = bridges, targetRoutePx = route,
             };
-            plan.summary = $"seed {seed}: wall radius {R:0} m, {sites.Count} cells, {plan.plazas.Count} squares, river {(river ? "yes" : "no")}, {bridges.Count} bridges";
+            plan.summary = $"seed {seed}: wall radius {R:0} m, route target {route:0} m, {sites.Count} cells, {plan.plazas.Count} squares, river {(river ? "yes" : "no")}, {bridges.Count} bridges";
             return plan;
         }
 
         /// Plan -> analysed city data (what the image importer would give), plazas filled in.
         public static CityData Analyse(SeedPlan plan)
         {
-            var d = CityAnalysis.Analyze(plan.W, plan.H, plan.px, plan.prm);
+            var d = CityAnalysis.Analyze(plan.W, plan.H, plan.px, plan.prm, plan.cls);
             d.plazas.AddRange(plan.plazas);
+            d.riverPts = plan.riverPts; d.riverHalf = plan.riverHalf;
             d.log.Insert(0, plan.summary);
             return d;
+        }
+
+        /// Pixel columns whose centres (x + 0.5, y + 0.5) lie inside the convex polygon on row y.
+        static bool Span(List<Vector2> poly, int y, int W, out int xa, out int xb)
+        {
+            float yc = y + 0.5f, lo = float.MaxValue, hi = float.MinValue;
+            int n = poly.Count;
+            for (int e = 0; e < n; e++)
+            {
+                Vector2 a = poly[e], b = poly[(e + 1) % n];
+                if ((a.y <= yc && b.y > yc) || (b.y <= yc && a.y > yc))
+                {
+                    float x = a.x + (yc - a.y) / (b.y - a.y) * (b.x - a.x);
+                    lo = Mathf.Min(lo, x); hi = Mathf.Max(hi, x);
+                }
+            }
+            xa = Mathf.Max(0, Mathf.CeilToInt(lo - 0.5f)); xb = Mathf.Min(W - 1, Mathf.FloorToInt(hi - 0.5f));
+            return lo <= hi && xa <= xb;
         }
 
         /// Voronoi cells of the sites, clipped to a convex outline (half-plane clipping against nearby sites).

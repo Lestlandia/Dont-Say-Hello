@@ -33,6 +33,7 @@ Material:
     - _AlphaClip: 0
     - _Cull: 2
     - _Cutoff: 0.5
+    - _MaskAlpha: 1
     - _SnapAmount: 1
     - _Unlit: 0
     m_Colors:

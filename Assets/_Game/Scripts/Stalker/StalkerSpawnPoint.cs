@@ -14,6 +14,8 @@ namespace DontSayHello
         public SpawnKind kind = SpawnKind.AlleyMouth;
         [Tooltip("How far back (against the blue arrow) his 'deep' spot is (m). Alley ~10-13, doorway ~0.4, corner ~3.")]
         public float depth = 10f;
+        [Tooltip("Mouth of a cluttered dead-end stalker alley: the only kind of point Step Out uses.")]
+        public bool stalkerAlley;
         [Tooltip("Optional: where a 'Crossing' encounter walks him to (legacy director only).")]
         public StalkerSpawnPoint crossTo;
         [Tooltip("Allow this point to be used by the director.")]
@@ -30,7 +32,8 @@ namespace DontSayHello
         {
             switch (t)
             {
-                case EncounterType.Glimpse: case EncounterType.Emerge: return true;
+                // GLIMPSE disabled (Alexander, Dec 10): case EncounterType.Glimpse:
+                case EncounterType.Emerge: return true;
                 case EncounterType.Deeper: return kind == SpawnKind.AlleyMouth;
                 case EncounterType.Crossing: return crossTo != null;
                 case EncounterType.Behind: return false;
@@ -40,10 +43,17 @@ namespace DontSayHello
 
         public EncounterType RandomType()
         {
-            if (kind == SpawnKind.AlleyMouth)
-                switch (Random.Range(0, 3)) { case 0: return EncounterType.Glimpse; case 1: return EncounterType.Deeper; default: return EncounterType.Emerge; }
-            return Random.value < 0.5f ? EncounterType.Glimpse : EncounterType.Emerge;
+            // GLIMPSE disabled (Alexander, Dec 10): was 1/3 Glimpse, 1/3 Deeper, 1/3 Emerge at alleys and 1/2 Glimpse, 1/2 Emerge elsewhere
+            // if (kind == SpawnKind.AlleyMouth)
+            //     switch (Random.Range(0, 3)) { case 0: return EncounterType.Glimpse; case 1: return EncounterType.Deeper; default: return EncounterType.Emerge; }
+            // return Random.value < 0.5f ? EncounterType.Glimpse : EncounterType.Emerge;
+            if (kind == SpawnKind.AlleyMouth) return Random.value < 0.5f ? EncounterType.Deeper : EncounterType.Emerge;
+            return EncounterType.Emerge;
         }
+
+        /// GLIMPSE disabled (Alexander, Dec 10): the share of point encounters that is left without Glimpse. The director scales the
+        /// point weight by it, so Glimpse's old share goes proportionally to every remaining type.
+        public float NonGlimpseShare => kind == SpawnKind.AlleyMouth ? 2f / 3f : 0.5f;
 
         public Color KindColor => kind == SpawnKind.AlleyMouth ? new Color(0.6f, 0f, 0.8f) : kind == SpawnKind.Doorway ? new Color(1f, 0.6f, 0f) : new Color(0f, 0.7f, 1f);
 

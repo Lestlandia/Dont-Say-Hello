@@ -44,6 +44,9 @@ namespace DontSayHello
         public float Speed { get; private set; }
         public bool Visible { get; private set; } = true;
         public StalkerSprites.Pose CurrentPose { get; private set; }
+        /// The silhouette frame on screen right now (readable; alpha = body). Used for the pixel-accurate 'seen' test.
+        public Texture2D CurrentFrame { get; private set; }
+        public Transform SpriteQuad => quad;
 
         Transform quad;
         Material mat;
@@ -113,7 +116,7 @@ namespace DontSayHello
             Speed = Mathf.Lerp(Speed, inst, 1f - Mathf.Exp(-10f * Time.deltaTime));
 
             // a scripted frame (the death stab) overrides the walk cycle
-            if (Override != null) { mat.SetTexture(ID_MainTex, Override); FaceCamera(); return; }
+            if (Override != null) { mat.SetTexture(ID_MainTex, Override); CurrentFrame = Override; FaceCamera(); return; }
 
             // Pick frame set
             var pose = Speed < walkThreshold ? StalkerSprites.Pose.Idle : Speed < runThreshold ? StalkerSprites.Pose.Walk : StalkerSprites.Pose.Run;
@@ -126,7 +129,7 @@ namespace DontSayHello
                 case StalkerSprites.Pose.Run: set = runFrames; fps = runFps; break;
                 default: set = idleFrames; fps = idleFps; break;
             }
-            if (set.Length > 0) mat.SetTexture(ID_MainTex, set[(int)(animTime * fps) % set.Length]);
+            if (set.Length > 0) { CurrentFrame = set[(int)(animTime * fps) % set.Length]; mat.SetTexture(ID_MainTex, CurrentFrame); }
 
             FaceCamera();
         }

@@ -544,8 +544,8 @@ namespace DontSayHello.EditorTools
             var shader = Shader.Find("DontSayHello/PS1 Lit");
             if (shader == null) throw new System.Exception("Shader 'DontSayHello/PS1 Lit' not found - check Assets/_Game/Shaders/PS1Lit.shader compiles.");
 
-            mAsphalt = Mat("Asphalt", shader, Tex("Asphalt", NoiseTex(new Color(0.16f, 0.16f, 0.17f), 0.06f, 11, true)), Color.white, new Vector2(4, 5));
-            mSidewalk = Mat("Sidewalk", shader, Tex("Sidewalk", TileTex(new Color(0.42f, 0.41f, 0.40f), new Color(0.30f, 0.29f, 0.29f), 16, 12)), Color.white, new Vector2(3, 10));
+            mAsphalt = Mat("Asphalt", shader, StreetTex("road_asphalt_128") ?? Tex("Asphalt", NoiseTex(new Color(0.16f, 0.16f, 0.17f), 0.06f, 11, true)), Color.white, new Vector2(4, 5));
+            mSidewalk = Mat("Sidewalk", shader, StreetTex("sidewalk_asphalt_128") ?? Tex("Sidewalk", TileTex(new Color(0.42f, 0.41f, 0.40f), new Color(0.30f, 0.29f, 0.29f), 16, 12)), Color.white, new Vector2(3, 10));
             mCurb = Mat("Curb", shader, Tex("Curb", NoiseTex(new Color(0.5f, 0.5f, 0.5f), 0.05f, 13, false)), Color.white, Vector2.one);
             mGround = Mat("Ground", shader, Tex("Ground", NoiseTex(new Color(0.20f, 0.19f, 0.17f), 0.08f, 17, true)), Color.white, new Vector2(4, 4));
             var facade = Tex("Facade", FacadeTex());
@@ -584,6 +584,9 @@ namespace DontSayHello.EditorTools
             EditorUtility.SetDirty(m);
             return m;
         }
+
+        /// Approved hand-made seamless street textures (Textures/Street/*.png, imported Repeat, Point, mipmaps, 128 px).
+        static Texture2D StreetTex(string name) => AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexDir}/Street/{name}.png");
 
         static Texture2D Tex(string name, Texture2D generated)
         {

@@ -1,0 +1,56 @@
+# Tooltips on the Start Game page. One block per option: the name in [brackets], then its lines.
+# Lines starting with # are ignored. Delete a block to get the built-in text (the real values from the code).
+# <red>text</red> = blood red (the one colour allowed in the menus). Nests with glitch. Tags don't count toward line length.
+# <glitch=1>text</glitch> = animated glitch on that text: 1 rare flicker, 2 frequent, 3 constant (plus slices and dropouts).
+
+[Restless]
+40 seconds of phone battery
+Start with 5 cigs
+Find 1-2 cigs at a time
+Forgiving.
+
+[Insomniac]
+25 seconds of phone battery
+Start with 3 cigs
+Find 1 cig at a time, now and then...
+<glitch=1>Stressful. Don't stop walking.</glitch>
+
+[Incubus]
+15 SECONDS of phone battery
+Start with only ONE cig. ONE.
+Rare finds. 1 cig. if you're lucky
+Agonizing. <red><glitch=2>He's already behind you.</glitch></red>
+
+<red><glitch=3>!!! YOU WILL DIE !!!</glitch></red>
+
+[Small]
+About 10 minutes of walking
+1 kilometer
+
+[Medium]
+About 15 minutes of walking
+1.75 kilometers
+<glitch=1>Stay in the light.</glitch>
+
+[Big]
+About 20 minutes of walking
+2.5 kilometers. Feels longer.
+<glitch=2>Was that alley there before?</glitch>
+
+[Giant]
+!! CAN CHOKE WEAK PCs !!
+About 30 minutes of walking
+3.75 kilometers. <glitch=2>Same street. Same street.</glitch>
+
+[Gargantuan]
+!! CAN CHOKE WEAK PCs !!
+
+About 45 minutes of walking
+5.5 kilometers 5.5 kilometers 5.5 kilometers
+<glitch=1>5.5 kilometers 5.5 kilomeTers 5.5 kilometers</glitch>
+<glitch=2>5.5 KILOMETERS 5.5 kilometers 5.5 kilommeters</glitch>
+<red><glitch=3>5.5 kilomet ers 5.5 KILO 5.5 kilo 5.5 k 5.5</glitch></red>
+<red><glitch=3>5.5 5.5 5.5 5.5 5 5 5 5</glitch></red>
+
+!! DON'T GET LOST !!
+<red><glitch=3>you already are</glitch></red>

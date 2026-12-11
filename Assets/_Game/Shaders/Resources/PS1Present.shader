@@ -25,6 +25,7 @@ Shader "DontSayHello/PS1 Present"
         _JumpShake ("Jumpscare: Shake", Range(0,2)) = 1
         _JumpGlitch ("Jumpscare: Glitch", Range(0,2)) = 1
         _JumpScan ("Jumpscare: Scanlines", Range(0,1)) = 0.5
+        _Haze ("Concussion haze: blur + double vision + dark edges (0-1)", Range(0,1)) = 0
     }
     SubShader
     {
@@ -42,7 +43,7 @@ Shader "DontSayHello/PS1 Present"
             float _Glitch, _ColorDepth, _Dither, _Vignette, _Monochrome;
             float _GlitchTear, _GlitchSplit, _GlitchDrain, _GlitchGrain, _GlitchStatic, _GlitchVignette;
             float4 _Levels;
-            float _Jump, _JumpRed, _JumpBlocks, _JumpShake, _JumpGlitch, _JumpScan;
+            float _Jump, _JumpRed, _JumpBlocks, _JumpShake, _JumpGlitch, _JumpScan, _Haze;
             float4 _Res;
 
             struct appdata { float4 vertex : POSITION; float2 uv : TEXCOORD0; };
@@ -107,6 +108,23 @@ Shader "DontSayHello/PS1 Present"
                 fixed4 sb = tex2D(_MainTex, uv - float2(split, 0));
                 col.b = sb.a < 0.5 ? tex2D(_MainTex, uv).b : sb.b;
 
+                // Concussion haze (car death wake-up): soft blur, a drifting double image, dark heavy edges.
+                // Blood stays red: the blood mask below still comes from the sharp centre sample.
+                float hz = saturate(_Haze);
+                if (hz > 0.001)
+                {
+                    float r = hz * 0.010;
+                    fixed3 acc = col;
+                    acc += tex2D(_MainTex, uv + float2( r, 0)).rgb; acc += tex2D(_MainTex, uv + float2(-r, 0)).rgb;
+                    acc += tex2D(_MainTex, uv + float2(0,  r * 1.33)).rgb; acc += tex2D(_MainTex, uv + float2(0, -r * 1.33)).rgb;
+                    acc += tex2D(_MainTex, uv + float2( r,  r) * 0.7).rgb; acc += tex2D(_MainTex, uv + float2(-r, -r) * 0.7).rgb;
+                    acc += tex2D(_MainTex, uv + float2( r, -r) * 0.7).rgb; acc += tex2D(_MainTex, uv + float2(-r,  r) * 0.7).rgb;
+                    col = acc / 9.0;
+                    float2 go = float2(0.028 + 0.012 * sin(t * 0.43), 0.006 * sin(t * 0.31)) * hz;
+                    fixed3 ghost = (tex2D(_MainTex, uv + go).rgb + tex2D(_MainTex, uv + go * 1.15 + float2(r, 0)).rgb) * 0.5;
+                    col = lerp(col, ghost, 0.42 * hz);
+                }
+
                 // Jumpscare ghost image (never a torn copy of him)
                 if (j > 0.001)
                 {
@@ -141,7 +159,8 @@ Shader "DontSayHello/PS1 Present"
 
                 // Vignette (darker as glitch rises)
                 float2 d = i.uv - 0.5;
-                col *= 1.0 - dot(d, d) * (_Vignette + g * 1.6 * _GlitchVignette);
+                col *= 1.0 - dot(d, d) * (_Vignette + g * 1.6 * _GlitchVignette + hz * 2.6);
+                col *= 1.0 - 0.35 * hz;   // dim
 
                 // Monochrome (Rec.709 luminance) + levels. Black stays exactly 0 as long as the black point is >= 0.
                 if (_Monochrome > 0.5)

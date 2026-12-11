@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace DontSayHello.EditorTools.City
@@ -28,6 +29,105 @@ namespace DontSayHello.EditorTools.City
                 if (Poly.InRadius(b.p1) > 12f && r < pHigh) b.kind = 1;
                 else if (r < pHigh + prm.gemeindebauChance && Poly.InRadius(b.p1) > 16f) b.kind = 2;
             }
+            // now and then a ring block opens one street side into a courtyard (its own hash: the kinds above stay as they were)
+            foreach (var b in dense)
+                if (b.kind == 0 && Poly.InRadius(b.p1) > prm.buildingDepth + 8f && Hash01(c, 31, b.src.id) < UCourtChance) b.kind = 3;
+        }
+
+        /// Share of the big enough ring blocks that become a U around a courtyard open to the street.
+        public const float UCourtChance = 0.04f;
+
+        /// Gemeindebau-style U: the ring of houses with one street side left open, a lawn court with a path in from the
+        /// street, benches along the court walls (facing in), a lamp by one of them, a couple of bare trees, and always
+        /// one cigarette pack lying on a bench.
+        public static void UCourtBlock(CityCtx c, BlockGeo g)
+        {
+            var inner = CourtyardOf(c, g);
+            var p = g.p1; int n = p.Count;
+            int open = -1; float best = 12f;
+            if (inner != null)
+                for (int i = 0; i < n; i++)
+                {
+                    Vector2 a = p[i], b = p[(i + 1) % n], look = (a + b) * 0.5f + Outward(a, b) * 6f;
+                    float l = (b - a).magnitude;
+                    if (l > best && c.d.At(c.Px(look)) != CityClass.Water && InTown(c, look, 0f)) { best = l; open = i; }
+                }
+            if (open < 0) { RingBuildings(c, g); return; }
+            RingBuildings(c, g, open);
+            c.uCourts++;
+            var rng = c.rng;
+            float y0 = Slab;
+            var cen = Poly.Centroid(inner);
+            Vector2 oa = p[open], ob = p[(open + 1) % n], om = (oa + ob) * 0.5f, oOut = Outward(oa, ob);
+            // a path in from the street to the middle of the court
+            var dir = cen - om; float len = dir.magnitude;
+            if (len > 3f)
+            {
+                dir /= len; var side = new Vector2(-dir.y, dir.x) * 1.2f;
+                c.M(cen, CM.Sidewalk).Flat(CCW(new List<Vector2> { om - side - dir * 0.4f, om + side - dir * 0.4f, cen + side, cen - side }), y0 + 0.07f, 10f);
+            }
+            float PathDist(Vector2 q)
+            {
+                if (len <= 3f) return float.MaxValue;
+                float t = Mathf.Clamp(Vector2.Dot(q - om, dir), 0f, len);
+                return (om + dir * t - q).magnitude;
+            }
+            // benches along the court walls (not the open side), facing in, off the path: one per wall, the longest
+            // walls first, at most four
+            var seats = new List<(Vector2 p, Vector2 along, Vector2 inw)>();
+            var walls = new List<int>();
+            for (int i = 0; i < inner.Count; i++)
+            {
+                Vector2 a = inner[i], b = inner[(i + 1) % inner.Count];
+                if (Vector2.Dot(Outward(a, b), oOut) > 0.7f || (b - a).magnitude < 6f) continue;   // the open side, short walls
+                walls.Add(i);
+            }
+            walls.Sort((x, y) => (inner[(y + 1) % inner.Count] - inner[y]).sqrMagnitude.CompareTo((inner[(x + 1) % inner.Count] - inner[x]).sqrMagnitude));
+            foreach (int i in walls)
+            {
+                if (seats.Count >= 4) break;
+                Vector2 a = inner[i], b = inner[(i + 1) % inner.Count];
+                var inw = -Outward(a, b); var along = (b - a).normalized;
+                foreach (float t in new[] { 0.5f, 0.3f, 0.7f })
+                {
+                    var bp = Vector2.Lerp(a, b, t) + inw * 1.4f;
+                    if (PathDist(bp) < 2.4f) continue;
+                    Bench(c.M(bp, CM.Wood), c.M(bp, CM.Metal), bp, along, inw, y0);
+                    c.benches.Add(bp); seats.Add((bp, along, inw));
+                    break;
+                }
+            }
+            if (seats.Count == 0)
+            {
+                // a small court: one bench beside the path, facing it
+                if (len <= 3f) return;
+                var side = new Vector2(-dir.y, dir.x);
+                var bp = om + dir * (len * 0.6f) + side * 1.75f;
+                if (!Poly.InConvex(Poly.InsetConvex(g.p1, 0.8f), bp)) return;
+                Bench(c.M(bp, CM.Wood), c.M(bp, CM.Metal), bp, dir, -side, y0);
+                c.benches.Add(bp); seats.Add((bp, dir, -side));
+            }
+            // always one pack on a bench, and a lamp by that bench
+            var s = seats[rng.Next(seats.Count)];
+            var pk = s.p + s.along * ((float)rng.NextDouble() - 0.5f) * 0.9f;
+            c.benchPacks.Add((new Vector3(pk.x, y0 + 0.5f, pk.y), (float)rng.NextDouble() * 360f, rng.NextDouble() < 0.4 ? 2 : 1));
+            var lp = s.p + s.inw * 2.2f + s.along * 1.6f;
+            if (PathDist(lp) > 1.6f)
+            {
+                var fwd = (s.p - lp).normalized;
+                c.lamps.Add((new Vector3(lp.x, y0, lp.y), Mathf.Atan2(fwd.x, fwd.y) * Mathf.Rad2Deg));
+            }
+            // a couple of bare trees in the court, off the path and the benches
+            var lawn = Poly.InsetConvex(inner, 3f);
+            if (lawn.Count >= 3)
+                for (int t = 0, placed = 0; t < 12 && placed < 2; t++)
+                {
+                    var q = Vector2.Lerp(lawn[rng.Next(lawn.Count)], Poly.Centroid(lawn), 0.35f + 0.5f * (float)rng.NextDouble());
+                    if (PathDist(q) < 2.5f || (q - lp).magnitude < 2.5f) continue;
+                    bool near = false; foreach (var se in seats) if ((se.p - q).magnitude < 2.6f) { near = true; break; }
+                    if (near) continue;
+                    Tree(c.M(q, CM.Bark), q, y0, rng); placed++;
+                }
         }
 
         /// A modern tower on a paved plaza.
@@ -56,6 +156,7 @@ namespace DontSayHello.EditorTools.City
             for (int i = 2; i < foot.Count; i++) { Vector2 a = foot[i], b = foot[(i + 1) % foot.Count]; FitWall(m, a, b, 0f, h, 3.2f, rows, 6.4f, 6.4f); u += (b - a).magnitude; }
             // roof with a plant room box
             c.M(mid, CM.Roof).Flat(foot, h, 4f);
+            c.footprints.Add(foot.ToArray());
             var plant = Poly.InsetConvex(foot, Mathf.Min(4f, Poly.InRadius(foot) * 0.5f));
             if (plant.Count >= 3)
             {
@@ -99,6 +200,7 @@ namespace DontSayHello.EditorTools.City
                     u += (b - a).magnitude;
                 }
                 c.M(mid, CM.Roof).Flat(slab, h, 4f);
+                c.footprints.Add(slab.ToArray());
                 var e0 = slab[0]; var e1 = slab[1 % slab.Count];
                 Spawn(c, SpawnSpot.Corner, e0 + (e1 - e0).normalized * 1.2f + Outward(e0, e1) * 0.8f, -(e1 - e0).normalized, 3f);
                 c.buildings++;
@@ -141,19 +243,72 @@ namespace DontSayHello.EditorTools.City
             const float md = 2.4f; // mansard depth = rise (45 degrees)
             var rm = c.M(mid, CM.Roof);
             Vector3 P(Vector2 q, float y) => new Vector3(q.x, y, q.y);
-            Vector2 i0 = b.f0 + nIn * md, i1 = b.f1 + nIn * md;
             var slopeN = new Vector3(-nIn.x, 1f, -nIn.y).normalized;
+            var F = CCW(new List<Vector2>(foot));
+            float depth = 0f; foreach (var q in F) depth = Mathf.Max(depth, Vector2.Dot(q - b.f0, nIn));
+            if (RoofStats.On) RoofStats.Legacy(F, b.f0 + nIn * md, b.f1 + nIn * md, depth < md);
+            if (RoofStats.LegacyRoofs) { LegacyMansard(rm, b, F, len, d, nIn, slopeN); Dormers(c, b, F, len, d, nIn, pm, rm, false); return; }
+
+            // The mansard follows the real footprint: the slope is the strip of the footprint within m of the front, the
+            // flat top is the rest, the gable ends stand on the footprint's own sides (slanted ones too). The old roof
+            // assumed square side walls and a lot at least 2.4 m deep: on slanted corner lots its slope stuck out over the
+            // neighbour or the street and left a wedge-shaped hole next to the top, on shallow lots it poked out the back.
+            float m = Mathf.Min(md, depth * 0.6f);
+            bool simple = F.Count >= 3 && Poly.SignedArea(F) > 0.5f && Poly.Triangulate(F) != null;
+            if (m < 1f || !simple)
+            {
+                // too shallow (or a broken outline) for a mansard: flat roof with a low parapet
+                if (F.Count >= 3) rm.FlatConcave(F, b.h, 4f);
+                for (int i = 0; i < F.Count; i++) pm.Wall(F[i], F[(i + 1) % F.Count], b.h, b.h + 0.6f, 8f, null, 0f, 4f, 4f);
+                if (RoofStats.On) RoofStats.Count(F, null, null, 0f, b.f0, nIn, true);
+                return;
+            }
+            Vector2 io = b.f0 + nIn * m;
+            var slope = Poly.ClipHalfPlane(F, io, -nIn);
+            var top = Poly.ClipHalfPlane(F, io, nIn);
+            float Dist(Vector2 q) => Mathf.Clamp(Vector2.Dot(q - b.f0, nIn), 0f, m);
+            if (slope.Count >= 3)
+            {
+                var tris = Poly.Triangulate(slope);
+                int b0 = rm.Vertices;
+                foreach (var q in slope) rm.Add(P(q, b.h + Dist(q)), slopeN, new Vector2(0.3f * Vector2.Dot(q - b.f0, d) / len, len * Dist(q) / m));
+                if (tris != null) for (int i = 0; i < tris.Count; i += 3) rm.Tri(b0 + tris[i], b0 + tris[i + 2], b0 + tris[i + 1]);
+                else for (int i = 1; i < slope.Count - 1; i++) rm.Tri(b0, b0 + i + 1, b0 + i);
+                // gable ends: every footprint side the slope runs into, from the cornice up to the slope
+                for (int i = 0; i < slope.Count; i++)
+                {
+                    Vector2 a = slope[i], e = slope[(i + 1) % slope.Count];
+                    float da = Dist(a), de = Dist(e);
+                    if (da < 0.01f && de < 0.01f || da > m - 0.01f && de > m - 0.01f || (e - a).sqrMagnitude < 1e-4f) continue;
+                    var o = Outward(a, e);
+                    Face(rm, P(a, b.h), P(e, b.h), P(e, b.h + de), P(a, b.h + da), new Vector3(o.x, 0f, o.y), m);
+                }
+            }
+            if (top.Count >= 3) rm.FlatConcave(top, b.h + m, 4f);
+            if (RoofStats.On) RoofStats.Count(F, slope, top, m, b.f0, nIn, false);
+            if (m >= 2f) Dormers(c, b, F, len, d, nIn, pm, rm, true);
+        }
+
+        static void LegacyMansard(MeshData rm, Bldg b, List<Vector2> F, float len, Vector2 d, Vector2 nIn, Vector3 slopeN)
+        {
+            const float md = 2.4f;
+            Vector3 P(Vector2 q, float y) => new Vector3(q.x, y, q.y);
+            Vector2 i0 = b.f0 + nIn * md, i1 = b.f1 + nIn * md;
             Face(rm, P(b.f0, b.h), P(b.f1, b.h), P(i1, b.h + md), P(i0, b.h + md), slopeN, len);
-            // end triangles
             Face(rm, P(b.f0, b.h), P(i0, b.h), P(i0, b.h + md), P(i0, b.h + md), new Vector3(-d.x, 0f, -d.y), md);
             Face(rm, P(b.f1, b.h), P(i1, b.h + md), P(i1, b.h), P(i1, b.h), new Vector3(d.x, 0f, d.y), md);
-            var top = Poly.ClipHalfPlane(CCW(new List<Vector2>(foot)), i0, nIn);
+            var top = Poly.ClipHalfPlane(new List<Vector2>(F), i0, nIn);
             if (top.Count >= 3) rm.Flat(top, b.h + md, 4f);
-            // dormers, every other window
-            var fm = c.M(mid, b.facade);
+        }
+
+        /// Dormers, every other window; check = only those standing fully on the footprint (slanted ends, short lots).
+        static void Dormers(CityCtx c, Bldg b, List<Vector2> F, float len, Vector2 d, Vector2 nIn, MeshData pm, MeshData rm, bool check)
+        {
+            var fm = c.M((b.f0 + b.f1) * 0.5f, b.facade);
             for (float s = 2.2f; s < len - 1.6f; s += 6f)
             {
                 Vector2 c0 = b.f0 + d * (s - 0.6f) + nIn * 0.55f, c1 = b.f0 + d * (s + 0.6f) + nIn * 0.55f;
+                if (check && !(Poly.InPolygon(F, c0 - d * 0.2f) && Poly.InPolygon(F, c1 + d * 0.2f) && Poly.InPolygon(F, c0 + nIn * 1.5f - d * 0.2f) && Poly.InPolygon(F, c1 + nIn * 1.5f + d * 0.2f))) continue;
                 float y0 = b.h + 0.55f, y1 = b.h + 1.75f;
                 fm.Wall(c0, c1, y0, y1, 2f, null, 0f, 1.2f, 1.2f);
                 rm.Flat(CCW(new List<Vector2> { c0, c1, c1 + nIn * 1.3f, c0 + nIn * 1.3f }), y1, 4f);
@@ -168,57 +323,16 @@ namespace DontSayHello.EditorTools.City
         {
             var prm = c.prof;
             float H = prm.viaductHeight, W = prm.viaductWidth, half = W / 2f, pier = 1.4f, spring = H - 3.4f, rise = 1.7f;
-            var rng = new System.Random(prm.seed * 13 + 5);
-            Vector2 town = Vector2.zero; int nb = 0;
-            foreach (var b in c.blocks) { town += Poly.Centroid(b.p0); nb++; }
-            town = nb > 0 ? town / nb : c.size / 2f;
-
-            // where streets pass through: open bays
-            var gates = new List<Vector2>();
-            foreach (var we in c.d.walls.edges)
-                for (int i = 1; i < we.pts.Count; i++)
-                {
-                    Vector2 a = c.W(we.pts[i - 1]), b = c.W(we.pts[i]);
-                    foreach (var re in c.d.roads.edges)
-                        for (int k = 1; k < re.pts.Count; k++)
-                            if (Poly.SegIntersect(a, b, c.W(re.pts[k - 1]), c.W(re.pts[k]), out float t)) gates.Add(Vector2.Lerp(a, b, t));
-                }
-
-            // the wall as straight pieces; donjon breaks the wall at its gates: join wall ends that face each other across a gap
-            var segs = new List<(Vector2 a, Vector2 b)>();
-            foreach (var we in c.d.walls.edges)
-                for (int i = 1; i < we.pts.Count; i++) segs.Add((c.W(we.pts[i - 1]), c.W(we.pts[i])));
-            {
-                var wdeg = c.d.walls.Degrees();
-                var ends = new List<Vector2>();
-                for (int i = 0; i < wdeg.Length; i++) if (wdeg[i] == 1) ends.Add(c.W(c.d.walls.nodes[i]));
-                var joined = new HashSet<int>();
-                for (int i = 0; i < ends.Count; i++)
-                {
-                    if (joined.Contains(i)) continue;
-                    int best = -1; float bd = 45f;
-                    for (int j = 0; j < ends.Count; j++) if (j != i && !joined.Contains(j)) { float dd = (ends[j] - ends[i]).magnitude; if (dd < bd) { bd = dd; best = j; } }
-                    if (best < 0) continue;
-                    joined.Add(i); joined.Add(best);
-                    segs.Add((ends[i], ends[best]));
-                }
-            }
-            c.wallSegs.AddRange(segs);
+            if (c.vSegs == null) ViaductLayout(c);
+            var segs = c.vSegs; var gates = c.vGates; var town = c.vTown;
+            if (c.planSrc == null) c.wallSegs.AddRange(segs);
             // a round pier at every joint fills the wedge between two pieces at a bend (no see-through slits)
-            {
-                var verts = new List<Vector2>();
-                foreach (var sg in segs) foreach (var v in new[] { sg.a, sg.b })
-                {
-                    bool dup = false; foreach (var q in verts) if ((q - v).sqrMagnitude < 1f) { dup = true; break; }
-                    if (!dup) verts.Add(v);
-                }
-                foreach (var v in verts) Prism(c.M(v, CM.Brick), v, half * 1.42f, 8, 0f, H + 1f);
-            }
+            foreach (var v in c.vJoints) if (c.KeepPt(v)) Prism(c.M(v, CM.Brick), v, half * 1.42f, 8, 0f, H + 1f);
 
-            float mastNext = 0f;
-            foreach (var sg in segs)
+            var archSpots = new List<Vector2>();   // arch recess spawn points, at least 30 m apart (plan: town-wide order)
+            for (int si = 0; si < segs.Count; si++)
                 {
-                    Vector2 a = sg.a, b = sg.b;
+                    Vector2 a = segs[si].a, b = segs[si].b;
                     float len = (b - a).magnitude; if (len < 0.05f) continue;   // short pieces too: skipping them left gaps
                     var d = (b - a) / len; var nR = new Vector2(d.y, -d.x);
                     bool rightIsTown = Vector2.Dot(town - (a + b) * 0.5f, nR) > 0f;
@@ -228,14 +342,18 @@ namespace DontSayHello.EditorTools.City
                     Vector2 a2 = a - d * ext, b2 = b + d * ext; float L = len + 2f * ext;
                     int bays = Mathf.Max(1, Mathf.RoundToInt(L / prm.archSpacing));
                     float bay = L / bays;
-                    var bm = c.M((a + b) * 0.5f, CM.Brick);
                     // end walls: the viaduct is hollow, so every segment end is closed (hidden inside the neighbour at corners)
-                    bm.Wall(a2 + nR * half, a2 - nR * half, 0f, H, 2f, new[] { spring }, 0f, 2f, 2f);
-                    bm.Wall(b2 - nR * half, b2 + nR * half, 0f, H, 2f, new[] { spring }, 0f, 2f, 2f);
+                    if (c.KeepPt(a2)) c.M(a2, CM.Brick).Wall(a2 + nR * half, a2 - nR * half, 0f, H, 2f, new[] { spring }, 0f, 2f, 2f);
+                    if (c.KeepPt(b2)) c.M(b2, CM.Brick).Wall(b2 - nR * half, b2 + nR * half, 0f, H, 2f, new[] { spring }, 0f, 2f, 2f);
                     for (int k = 0; k < bays; k++)
                     {
                         float s0 = k * bay, s1 = (k + 1) * bay, sm = (s0 + s1) / 2f;
                         Vector2 cen = a2 + d * sm;
+                        // one bay = one item: own mesh anchor and random stream (a region builds only its own bays)
+                        bool inPlan = c.planSrc == null;
+                        if (!inPlan && !c.KeepPt(cen)) continue;
+                        var rng = ItemRng(c, 9, si * 8192 + k);
+                        var bm = c.M(cen, CM.Brick);
                         bool gate = false; foreach (var gp in gates) if ((gp - cen).magnitude < bay * 0.75f) gate = true;
                         // the town wall is the edge of the game: streets end at it (bricked bay). Only arches over the river stay open
                         // to look at; the invisible barrier along the wall (CityBuilder) keeps you in either way.
@@ -280,6 +398,12 @@ namespace DontSayHello.EditorTools.City
                             bm.Wall(rightIsTown ? i1 : i0, rightIsTown ? i0 : i1, 0f, spring + rise, 2f, null, 0f, 2f, 2f);
                             Vector2 f0 = (rightIsTown ? i0 : i1) + townN * 0.03f, f1 = (rightIsTown ? i1 : i0) + townN * 0.03f;
                             c.M(cen, rng.NextDouble() < 0.5 ? CM.ShopA : CM.ShopB).Wall(f0, f1, 0f, Mathf.Min(3.4f, spring), 4f, null, 0f, (o1 - o0), 3.4f);
+                            // spawn point: in the arch recess in front of the bricked bay (town side), every other arch
+                            {
+                                Vector2 sp = cen + townN * (half - 0.5f); bool far = true;
+                                foreach (var q in archSpots) if ((q - sp).sqrMagnitude < 30f * 30f) { far = false; break; }
+                                if (far) { archSpots.Add(sp); Spawn(c, SpawnSpot.AlleyMouth, sp, townN, Mathf.Max(1f, half - 1f)); }
+                            }
                         }
                         else if (!gate && rng.NextDouble() < 0.6)
                             Spawn(c, SpawnSpot.AlleyMouth, cen + townN * (half - 0.4f), townN, W - 1f);
@@ -295,22 +419,27 @@ namespace DontSayHello.EditorTools.City
                             bm.Flat(CCW(new List<Vector2> { e0, e1, in1, in0 }), H + 1f, 4f);
                         }
                     }
-                    // rails and overhead masts
-                    var mm = c.M((a + b) * 0.5f, CM.Metal);
+                    if (c.plan) continue;   // rails and masts are only geometry
                     // rails and wires in pieces of <= 20 m (one beam per wall segment made collider triangles hundreds of metres long)
                     void Long(Vector2 from, Vector2 to, float y, float r)
                     {
                         int pieces = Mathf.Max(1, Mathf.CeilToInt((to - from).magnitude / 20f));
-                        for (int q = 0; q < pieces; q++) Beam(mm, P3(Vector2.Lerp(from, to, q / (float)pieces), y), P3(Vector2.Lerp(from, to, (q + 1) / (float)pieces), y), r);
+                        for (int q = 0; q < pieces; q++)
+                        {
+                            Vector2 f0 = Vector2.Lerp(from, to, q / (float)pieces), f1 = Vector2.Lerp(from, to, (q + 1) / (float)pieces), fm = (f0 + f1) * 0.5f;
+                            if (c.KeepPt(fm)) Beam(c.M(fm, CM.Metal), P3(f0, y), P3(f1, y), r);
+                        }
                     }
                     foreach (float o in new[] { -2.3f, -0.85f, 0.85f, 2.3f }) Long(a2 + nR * o, b2 + nR * o, H + 0.12f, 0.05f);
-                    for (; mastNext < len; mastNext += 30f)
+                    // overhead masts every 30 m along each piece (per piece, so every region places them the same)
+                    for (float mastAt = Mathf.Min(15f, len * 0.5f); mastAt < len; mastAt += 30f)
                     {
-                        Vector2 mp = a + d * mastNext + nR * (half - 0.6f);
+                        Vector2 mp = a + d * mastAt + nR * (half - 0.6f);
+                        if (!c.KeepPt(mp)) continue;
+                        var mm = c.M(mp, CM.Metal);
                         Beam(mm, P3(mp, H), P3(mp, H + 6.2f), 0.09f);
                         Beam(mm, P3(mp, H + 5.8f), P3(mp - nR * (half - 1f), H + 5.8f), 0.05f);
                     }
-                    mastNext -= len;
                     foreach (float o in new[] { -1.6f, 1.6f }) Long(a2 + nR * o, b2 + nR * o, H + 5.5f, 0.02f);
                 }
 
@@ -324,12 +453,79 @@ namespace DontSayHello.EditorTools.City
                 var cpos = p + dir * (half + 6f);
                 var side = new Vector2(-dir.y, dir.x);
                 var box = CCW(new List<Vector2> { cpos - side * 6f - dir * 4f, cpos + side * 6f - dir * 4f, cpos + side * 6f + dir * 4f, cpos - side * 6f + dir * 4f });
-                ExtrudeShape(c, box, 5.5f, true);
+                if (!c.plan && c.KeepPt(Poly.Centroid(box))) ExtrudeShape(c, box, 5.5f, true);
                 c.labels.Add((new Vector3(cpos.x + dir.x * 4.1f, 4.4f, cpos.y + dir.y * 4.1f), Mathf.Atan2(-dir.x, -dir.y) * Mathf.Rad2Deg, "STATION", 0.45f));
             }
         }
 
         static Vector3 P3(Vector2 p, float y) => new Vector3(p.x, y, p.y);
+
+        /// The viaduct's pieces, its gates (where streets pass) and the town centre: computed once (plan), shared with the regions.
+        static void ViaductLayout(CityCtx c)
+        {
+            Vector2 town = Vector2.zero; int nb = 0;
+            foreach (var b in c.blocks) { town += Poly.Centroid(b.p0); nb++; }
+            c.vTown = nb > 0 ? town / nb : c.size / 2f;
+
+            // where streets pass through: open bays (road segments in a 32 m grid, so this isn't wall x roads)
+            const float G = 32f;
+            var roadGrid = new Dictionary<(int, int), List<(Vector2, Vector2)>>();
+            foreach (var re in c.d.roads.edges)
+                for (int k = 1; k < re.pts.Count; k++)
+                {
+                    Vector2 ra = c.W(re.pts[k - 1]), rb = c.W(re.pts[k]);
+                    for (int x = Mathf.FloorToInt(Mathf.Min(ra.x, rb.x) / G); x <= Mathf.FloorToInt(Mathf.Max(ra.x, rb.x) / G); x++)
+                        for (int z = Mathf.FloorToInt(Mathf.Min(ra.y, rb.y) / G); z <= Mathf.FloorToInt(Mathf.Max(ra.y, rb.y) / G); z++)
+                        {
+                            if (!roadGrid.TryGetValue((x, z), out var l)) roadGrid[(x, z)] = l = new List<(Vector2, Vector2)>();
+                            l.Add((ra, rb));
+                        }
+                }
+            var gates = new List<Vector2>();
+            var seen = new HashSet<(Vector2, Vector2, Vector2, Vector2)>();
+            foreach (var we in c.d.walls.edges)
+                for (int i = 1; i < we.pts.Count; i++)
+                {
+                    Vector2 a = c.W(we.pts[i - 1]), b = c.W(we.pts[i]);
+                    seen.Clear();
+                    for (int x = Mathf.FloorToInt(Mathf.Min(a.x, b.x) / G); x <= Mathf.FloorToInt(Mathf.Max(a.x, b.x) / G); x++)
+                        for (int z = Mathf.FloorToInt(Mathf.Min(a.y, b.y) / G); z <= Mathf.FloorToInt(Mathf.Max(a.y, b.y) / G); z++)
+                        {
+                            if (!roadGrid.TryGetValue((x, z), out var l)) continue;
+                            foreach (var (ra, rb) in l)
+                                if (seen.Add((a, b, ra, rb)) && Poly.SegIntersect(a, b, ra, rb, out float t)) gates.Add(Vector2.Lerp(a, b, t));
+                        }
+                }
+            c.vGates = gates;
+
+            // the wall as straight pieces; donjon breaks the wall at its gates: join wall ends that face each other across a gap
+            var segs = new List<(Vector2 a, Vector2 b)>();
+            foreach (var we in c.d.walls.edges)
+                for (int i = 1; i < we.pts.Count; i++) segs.Add((c.W(we.pts[i - 1]), c.W(we.pts[i])));
+            {
+                var wdeg = c.d.walls.Degrees();
+                var ends = new List<Vector2>();
+                for (int i = 0; i < wdeg.Length; i++) if (wdeg[i] == 1) ends.Add(c.W(c.d.walls.nodes[i]));
+                var joined = new HashSet<int>();
+                for (int i = 0; i < ends.Count; i++)
+                {
+                    if (joined.Contains(i)) continue;
+                    int best = -1; float bd = 45f;
+                    for (int j = 0; j < ends.Count; j++) if (j != i && !joined.Contains(j)) { float dd = (ends[j] - ends[i]).magnitude; if (dd < bd) { bd = dd; best = j; } }
+                    if (best < 0) continue;
+                    joined.Add(i); joined.Add(best);
+                    segs.Add((ends[i], ends[best]));
+                }
+            }
+            c.vSegs = segs;
+            var verts = new List<Vector2>();
+            foreach (var sg in segs) foreach (var v in new[] { sg.a, sg.b })
+            {
+                bool dup = false; foreach (var q in verts) if ((q - v).sqrMagnitude < 1f) { dup = true; break; }
+                if (!dup) verts.Add(v);
+            }
+            c.vJoints = verts;
+        }
 
         // ------------------------------------------------------------------ the river
 
@@ -647,6 +843,26 @@ namespace DontSayHello.EditorTools.City
         static readonly string[] NameB = { "gasse", "gasse", "gasse", "gasse", "straße", "straße", "weg", "zeile" };
         static readonly string[] Real = { "Liechtensteinstraße", "Fürstengasse", "Pasteurgasse", "Sechsschimmelgasse", "Porzellangasse", "Berggasse", "Thurngasse", "Glasergasse", "Grünentorgasse", "Hahngasse", "Servitengasse", "Wasagasse", "Spitalgasse", "Lazarettgasse", "Säulengasse", "Schlickgasse", "Währinger Straße", "Nussdorfer Straße", "Alser Straße", "Boltzmanngasse", "Canisiusgasse", "Sobieskigasse", "Harmoniegasse", "Hörlgasse", "Mosergasse", "Kolingasse", "Pramergasse", "Clusiusgasse" };
 
+        static readonly string[] NameTypes = { "Gasse", "Strasse", "Weg", "Quay" };
+        static Dictionary<string, List<string>> viennaNames;
+        /// Loads every real Vienna street name by type (Resources/City/StreetNames_*.txt, made by Editor/Tools/ViennaStreetNames.cs).
+        /// Call on the main thread before planning a town: the plan runs on a worker thread, where Resources can't load.
+        public static void PreloadStreetNames()
+        {
+            if (viennaNames != null) return;
+            var all = new Dictionary<string, List<string>>();
+            foreach (var type in NameTypes)
+            {
+                var l = new List<string>();
+                var ta = Resources.Load<TextAsset>("City/StreetNames_" + type);
+                if (ta != null) foreach (var raw in ta.text.Split('\n')) { var t = raw.Trim(); if (t.Length > 0) l.Add(t); }
+                all[type] = l;
+            }
+            viennaNames = all;
+        }
+        /// Empty if PreloadStreetNames never ran (then the composed names are used).
+        static List<string> ViennaNames(string type) => viennaNames != null && viennaNames.TryGetValue(type, out var l) ? l : new List<string>();
+
         /// One name per street (edges chained straight through junctions), unique in the town.
         /// Quay streets along the river end in "-lände". Also used by the phone map.
         public static Dictionary<int, string> StreetNames(CityCtx c, System.Random rng)
@@ -701,17 +917,47 @@ namespace DontSayHello.EditorTools.City
             var groupQuay = new Dictionary<int, int>(); var groupLen = new Dictionary<int, int>();
             for (int i = 0; i < n; i++) { int g = Find(i); groupLen[g] = groupLen.TryGetValue(g, out var l) ? l + 1 : 1; if (isQuay[i]) groupQuay[g] = groupQuay.TryGetValue(g, out var q) ? q + 1 : 1; }
             var taken = new HashSet<string>(); var byGroup = new Dictionary<int, string>(); var names = new Dictionary<int, string>();
-            var real = new List<string>(Real);
-            string Make(bool quay)
+            // the street's role picks the list: the longest / widest streets are Straßen, short or narrow links Wege, the rest Gassen
+            var gLen = new Dictionary<int, float>(); var gWid = new Dictionary<int, float>(); var gCon = new Dictionary<int, int>(); var gPos = new Dictionary<int, Vector2>();
+            for (int i = 0; i < n; i++)
+            {
+                int g = Find(i); float len = roads.edges[i].Length;
+                var ep = roads.edges[i].pts; if (!gPos.ContainsKey(g) && ep.Count > 0) gPos[g] = c.W(ep[ep.Count / 2]);
+                gLen[g] = (gLen.TryGetValue(g, out var a) ? a : 0f) + len;
+                gWid[g] = (gWid.TryGetValue(g, out var w) ? w : 0f) + roads.edges[i].width * len;
+                if (roads.edges[i].connector) gCon[g] = (gCon.TryGetValue(g, out var cc) ? cc : 0) + 1;
+            }
+            var lens = gLen.Values.OrderBy(v => v).ToList(); var wids = gLen.Keys.Select(g => gWid[g] / Mathf.Max(gLen[g], 1e-3f)).OrderBy(v => v).ToList();
+            // shares roughly like Vienna's own: about 6 in 10 streets are Gassen, 2 in 10 Straßen, 2 in 10 Wege
+            float lenHi = lens[Mathf.Clamp((int)(lens.Count * 0.88f), 0, lens.Count - 1)], lenLo = lens[Mathf.Clamp((int)(lens.Count * 0.15f), 0, lens.Count - 1)];
+            float widHi = wids[Mathf.Clamp((int)(wids.Count * 0.93f), 0, wids.Count - 1)], widLo = wids[Mathf.Clamp((int)(wids.Count * 0.06f), 0, wids.Count - 1)];
+            string Role(int g)
+            {
+                float len = gLen[g], wid = gWid[g] / Mathf.Max(len, 1e-3f);
+                if (len >= lenHi || wid >= widHi) return "Strasse";
+                if (len <= lenLo || wid <= widLo || (gCon.TryGetValue(g, out var cn) && cn * 2 >= groupLen[g])) return "Weg";
+                return "Gasse";
+            }
+            var pools = new Dictionary<string, List<string>>();
+            foreach (var t in NameTypes) pools[t] = new List<string>(ViennaNames(t));
+            // the biggest towns have more streets than Vienna has names: then a name comes back, but never within 1.5 km of its first street
+            var usedAt = new Dictionary<string, List<Vector2>>();
+            bool FarFromSame(string nm, Vector2 at) { if (!usedAt.TryGetValue(nm, out var l)) return true; foreach (var q in l) if ((q - at).sqrMagnitude < 1500f * 1500f) return false; return true; }
+            string Make(string role, Vector2 at)
             {
                 for (int t = 0; t < 200; t++)
                 {
                     string s;
-                    if (quay) s = rng.NextDouble() < 0.4 ? NameAdj[rng.Next(NameAdj.Length)] + " Lände" : NameA[rng.Next(NameA.Length)] + "lände";
-                    else if (real.Count > 0 && rng.NextDouble() < 0.3) { int k = rng.Next(real.Count); s = real[k]; real.RemoveAt(k); }
-                    else if (rng.NextDouble() < 0.15) s = NameAdj[rng.Next(NameAdj.Length)] + " Straße";
-                    else s = NameA[rng.Next(NameA.Length)] + NameB[rng.Next(NameB.Length)];
-                    if (taken.Add(s)) return s;
+                    // a real Vienna name of that type, each used once per town; another type's list if one runs out
+                    var pool = pools[role]; if (pool.Count == 0) pool = pools["Gasse"]; if (pool.Count == 0) pool = pools["Strasse"]; if (pool.Count == 0) pool = pools["Weg"];
+                    if (pool.Count > 0) { int k = rng.Next(pool.Count); s = pool[k]; pool[k] = pool[pool.Count - 1]; pool.RemoveAt(pool.Count - 1); }
+                    else
+                    {
+                        var all = ViennaNames(role == "Quay" ? "Quay" : role); if (all.Count == 0) all = ViennaNames("Gasse");
+                        if (all.Count == 0) s = NameA[rng.Next(NameA.Length)] + NameB[rng.Next(NameB.Length)];
+                        else { s = all[rng.Next(all.Count)]; if (!FarFromSame(s, at)) continue; }
+                    }
+                    if (taken.Add(s) || (pool.Count == 0 && FarFromSame(s, at))) { if (!usedAt.TryGetValue(s, out var ul)) usedAt[s] = ul = new List<Vector2>(); ul.Add(at); return s; }
                 }
                 string f = "Gasse " + (taken.Count + 1); taken.Add(f); return f;
             }
@@ -721,7 +967,7 @@ namespace DontSayHello.EditorTools.City
                 if (!byGroup.TryGetValue(g, out var nm))
                 {
                     bool quay = groupQuay.TryGetValue(g, out var qn) && qn * 2 >= groupLen[g];
-                    byGroup[g] = nm = Make(quay);
+                    byGroup[g] = nm = Make(quay ? "Quay" : Role(g), gPos.TryGetValue(g, out var gp) ? gp : Vector2.zero);
                 }
                 names[i] = nm;
             }
@@ -731,16 +977,19 @@ namespace DontSayHello.EditorTools.City
         public static void StreetFurniture(CityCtx c)
         {
             var prm = c.prof;
-            var rng = new System.Random(prm.seed * 19 + 11);
             var P = c.props;
             float median = c.d.roadWidthPx;
+            bool region = c.planSrc != null;
+            System.Random rng;
 
-            // parked cars along the curbs
-            foreach (var g in c.blocks)
+            // parked cars along the curbs (only geometry: not in the plan; a random stream per curb edge)
+            for (int bi = 0; bi < c.blocks.Count && !c.plan; bi++)
             {
-                if (!g.regular || g.p0 == null) continue;
+                var g = c.blocks[bi];
+                if (!g.regular || g.p0 == null || !c.WantKeep(Expand(g.bounds, 6f))) continue;
                 for (int i = 0; i < g.p0.Count; i++)
                 {
+                    rng = ItemRng(c, 5, bi * 256 + i);
                     Vector2 a = g.p0[i], b = g.p0[(i + 1) % g.p0.Count];
                     float len = (b - a).magnitude; if (len < 20f) continue;
                     var d = (b - a) / len; var outw = Outward(a, b);
@@ -759,16 +1008,98 @@ namespace DontSayHello.EditorTools.City
                         // narrow streets: a 3 m lane must stay free; if there's only room for one parking side, one fixed side gets it
                         if (OnSlab(c, cp + outw * 4.1f)) continue;
                         if (OnSlab(c, cp + outw * 6.2f) && Vector2.Dot(outw, new Vector2(0.6f, 0.8f)) < 0f) continue;
-                        bool hitsPost = false;   // never park on top of / against a lamp post
-                        foreach (var l in c.lamps) if ((new Vector2(l.pos.x, l.pos.z) - cp).sqrMagnitude < 3.3f * 3.3f) { hitsPost = true; break; }
+                        bool hitsPost = c.LampIndex().Any(cp, 3.3f);   // never park on top of / against a lamp post
                         if (hitsPost || !c.Clear(cp, 2.4f)) continue;
                         Car(P, cp, rng.NextDouble() < 0.5 ? d : -d, rng.NextDouble() < 0.5 ? CM.CarA : CM.CarB, variant);
                     }
                 }
             }
 
-            // street names (for the signs at junctions)
-            var names = StreetNames(c, rng);
+            // street names (for the signs at junctions) and the plates: town-wide data, plan / full build only
+            if (!region) StreetSigns(c);
+
+            // kiosks, advertising columns, bollards, bike racks, bins
+            var regular = new List<int>();
+            for (int bi = 0; bi < c.blocks.Count; bi++) { var g = c.blocks[bi]; if (g.regular && g.src.id >= 0 && g.p1 != null) regular.Add(bi); }
+            for (int k = 0; k < prm.kiosks && regular.Count > 0; k++)
+            {
+                rng = ItemRng(c, 6, k);
+                var g = c.blocks[regular[rng.Next(regular.Count)]];
+                int v = rng.Next(g.p0.Count);
+                var V = g.p0[v]; var inward = (Poly.Centroid(g.p0) - V).normalized;
+                if (!c.Clear(V + inward * 1.7f, 1.6f)) continue;
+                if (c.KeepPt(V + inward * 1.7f)) Kiosk(c, P, V + inward * 1.7f, inward);
+                // spawn point: tucked behind the kiosk (block side), stepping out past its corner
+                var ks = new Vector2(-inward.y, inward.x) * (rng.NextDouble() < 0.5 ? 1f : -1f);
+                Spawn(c, SpawnSpot.Corner, V + inward * 2.9f + ks * 0.9f, ks, 1.5f);
+            }
+            foreach (int bi in regular)
+            {
+                var g = c.blocks[bi];
+                if (!c.WantKeep(Expand(g.bounds, 2f))) continue;
+                rng = ItemRng(c, 7, bi);
+                if (rng.NextDouble() < prm.columnChance)
+                {
+                    int v = rng.Next(g.p0.Count);
+                    var V = g.p0[v]; var inward = (Poly.Centroid(g.p0) - V).normalized;
+                    var cp = V + inward * 1.3f;
+                    if (!c.Clear(cp, 0.8f)) goto noColumn;
+                    var pm = P.Get(cp, (int)CM.Poster);
+                    Prism(pm, cp, 0.55f, 10, Slab, Slab + 2.8f);
+                    var mm = P.Get(cp, (int)CM.Metal);
+                    Prism(mm, cp, 0.66f, 10, Slab + 2.8f, Slab + 3.05f);
+                    Prism(mm, cp, 0.3f, 6, Slab + 3.05f, Slab + 3.4f);
+                    // spawn point: behind the advertising column
+                    var cs = new Vector2(-inward.y, inward.x) * (rng.NextDouble() < 0.5 ? 1f : -1f);
+                    Spawn(c, SpawnSpot.Corner, cp + inward * 0.95f + cs * 0.3f, cs, 1f);
+                }
+                noColumn:
+                if (c.plan) continue;   // the rest is only geometry
+                if (rng.NextDouble() < 0.3)
+                {
+                    int v = rng.Next(g.p0.Count);
+                    Vector2 V = g.p0[v], nx = g.p0[(v + 1) % g.p0.Count];
+                    var d = (nx - V).normalized; var inw = -Outward(V, nx);
+                    var mm = P.Get(V, (int)CM.Metal);
+                    if (c.Clear(V + d * 3.4f + inw * 0.35f, 2.4f))
+                    for (int q = 1; q <= 3; q++) Prism(mm, V + d * (1.2f * q + 1f) + inw * 0.35f, 0.09f, 6, Slab, Slab + 0.9f);
+                }
+                if (rng.NextDouble() < 0.12)
+                {
+                    int v = rng.Next(g.p0.Count);
+                    Vector2 V = g.p0[v], nx = g.p0[(v + 1) % g.p0.Count];
+                    if ((nx - V).magnitude < 14f || !c.Clear((V + nx) * 0.5f + -Outward(V, nx) * 1.2f, 2f)) continue;
+                    var d = (nx - V).normalized; var inw = -Outward(V, nx);
+                    var mm = P.Get(V, (int)CM.Metal);
+                    for (int q = 0; q < 4; q++)
+                    {
+                        var hp = (V + nx) * 0.5f + d * (q * 0.9f - 1.35f) + inw * 1.2f;
+                        Vector2 h0 = hp - inw * 0.35f, h1 = hp + inw * 0.35f;
+                        Beam(mm, P3(h0, Slab), P3(h0, Slab + 0.8f), 0.025f);
+                        Beam(mm, P3(h1, Slab), P3(h1, Slab + 0.8f), 0.025f);
+                        Beam(mm, P3(h0, Slab + 0.8f), P3(h1, Slab + 0.8f), 0.025f);
+                    }
+                }
+            }
+            if (c.plan) return;
+            var lamps = c.lamps;
+            for (int li = 0; li < lamps.Count; li++)
+            {
+                var l = lamps[li];
+                if (!c.KeepPt(new Vector2(l.pos.x, l.pos.z), 1f) || Hash01(c, 8, li) > 0.22f) continue;
+                var fwd = new Vector2(Mathf.Sin(l.yaw * Mathf.Deg2Rad), Mathf.Cos(l.yaw * Mathf.Deg2Rad));
+                var right = new Vector2(fwd.y, -fwd.x);
+                var bp = new Vector2(l.pos.x, l.pos.z) + right * 0.45f;
+                if (!c.Clear(bp, 0.4f)) continue;
+                Prism(P.Get(bp, (int)CM.Metal), bp, 0.22f, 8, l.pos.y, l.pos.y + 0.85f);
+            }
+        }
+
+        /// Street names and the name plates at junction corners (town-wide: plan / full build).
+        static void StreetSigns(CityCtx c)
+        {
+            var prm = c.prof;
+            var names = StreetNames(c, new System.Random(prm.seed * 19 + 11));
             c.streetNames = names;
 
             // street-name plates on the facades at junction corners (Vienna: plates on the buildings, no poles)
@@ -801,78 +1132,20 @@ namespace DontSayHello.EditorTools.City
                     var pos = corner + along * 1.4f + fr.outward * 0.06f;
                     // text reads left to right for someone in the street: the label's forward points into the wall
                     float yaw = Mathf.Atan2(-fr.outward.x, -fr.outward.y) * Mathf.Rad2Deg;
-                    // the street this facade faces: the junction edge closest to the plate
+                    // the street this facade faces: the junction edge closest to a point out in front of the plate
+                    // (measured from the plate itself, at a corner the cross street was often closer: wrong name)
+                    var front = pos + fr.outward * 5f;
                     int bestE = eo[ni][0]; float be = float.MaxValue;
                     foreach (int ei in eo[ni])
                     {
                         var pts = c.d.roads.edges[ei].pts;
-                        for (int k = 1; k < pts.Count; k++) { float dd = Poly.DistToSeg(pos, c.W(pts[k - 1]), c.W(pts[k])); if (dd < be) { be = dd; bestE = ei; } }
+                        for (int k = 1; k < pts.Count; k++) { float dd = Poly.DistToSeg(front, c.W(pts[k - 1]), c.W(pts[k])); if (dd < be) { be = dd; bestE = ei; } }
                     }
                     c.signs.Add((new Vector3(pos.x, 3.0f, pos.y), yaw, names[bestE]));
                     signs++; placedHere++;
                 }
             }
 
-            // kiosks, advertising columns, bollards, bike racks, bins
-            var regular = c.blocks.FindAll(g => g.regular && g.src.id >= 0 && g.p1 != null);
-            for (int k = 0; k < prm.kiosks && regular.Count > 0; k++)
-            {
-                var g = regular[rng.Next(regular.Count)];
-                int v = rng.Next(g.p0.Count);
-                var V = g.p0[v]; var inward = (Poly.Centroid(g.p0) - V).normalized;
-                if (!c.Clear(V + inward * 1.7f, 1.6f)) continue;
-                Kiosk(c, P, V + inward * 1.7f, inward);
-            }
-            foreach (var g in regular)
-            {
-                if (rng.NextDouble() < prm.columnChance)
-                {
-                    int v = rng.Next(g.p0.Count);
-                    var V = g.p0[v]; var inward = (Poly.Centroid(g.p0) - V).normalized;
-                    var cp = V + inward * 1.3f;
-                    if (!c.Clear(cp, 0.8f)) goto noColumn;
-                    var pm = P.Get(cp, (int)CM.Poster);
-                    Prism(pm, cp, 0.55f, 10, Slab, Slab + 2.8f);
-                    var mm = P.Get(cp, (int)CM.Metal);
-                    Prism(mm, cp, 0.66f, 10, Slab + 2.8f, Slab + 3.05f);
-                    Prism(mm, cp, 0.3f, 6, Slab + 3.05f, Slab + 3.4f);
-                }
-                noColumn:
-                if (rng.NextDouble() < 0.3)
-                {
-                    int v = rng.Next(g.p0.Count);
-                    Vector2 V = g.p0[v], nx = g.p0[(v + 1) % g.p0.Count];
-                    var d = (nx - V).normalized; var inw = -Outward(V, nx);
-                    var mm = P.Get(V, (int)CM.Metal);
-                    if (c.Clear(V + d * 3.4f + inw * 0.35f, 2.4f))
-                    for (int q = 1; q <= 3; q++) Prism(mm, V + d * (1.2f * q + 1f) + inw * 0.35f, 0.09f, 6, Slab, Slab + 0.9f);
-                }
-                if (rng.NextDouble() < 0.12)
-                {
-                    int v = rng.Next(g.p0.Count);
-                    Vector2 V = g.p0[v], nx = g.p0[(v + 1) % g.p0.Count];
-                    if ((nx - V).magnitude < 14f || !c.Clear((V + nx) * 0.5f + -Outward(V, nx) * 1.2f, 2f)) continue;
-                    var d = (nx - V).normalized; var inw = -Outward(V, nx);
-                    var mm = P.Get(V, (int)CM.Metal);
-                    for (int q = 0; q < 4; q++)
-                    {
-                        var hp = (V + nx) * 0.5f + d * (q * 0.9f - 1.35f) + inw * 1.2f;
-                        Vector2 h0 = hp - inw * 0.35f, h1 = hp + inw * 0.35f;
-                        Beam(mm, P3(h0, Slab), P3(h0, Slab + 0.8f), 0.025f);
-                        Beam(mm, P3(h1, Slab), P3(h1, Slab + 0.8f), 0.025f);
-                        Beam(mm, P3(h0, Slab + 0.8f), P3(h1, Slab + 0.8f), 0.025f);
-                    }
-                }
-            }
-            foreach (var l in c.lamps)
-            {
-                if (rng.NextDouble() > 0.22) continue;
-                var fwd = new Vector2(Mathf.Sin(l.yaw * Mathf.Deg2Rad), Mathf.Cos(l.yaw * Mathf.Deg2Rad));
-                var right = new Vector2(fwd.y, -fwd.x);
-                var bp = new Vector2(l.pos.x, l.pos.z) + right * 0.45f;
-                if (!c.Clear(bp, 0.4f)) continue;
-                Prism(P.Get(bp, (int)CM.Metal), bp, 0.22f, 8, l.pos.y, l.pos.y + 0.85f);
-            }
         }
 
         // ------------------------------------------------------------------ cars
@@ -893,6 +1166,18 @@ namespace DontSayHello.EditorTools.City
              new[] { new Vector2(0.05f, 0.32f), new Vector2(4.85f, 0.32f), new Vector2(4.9f, 0.65f), new Vector2(4.8f, 1.0f), new Vector2(0.0f, 1.05f), new Vector2(0f, 0.6f) },
              new[] { new Vector2(0.05f, 1.05f), new Vector2(4.75f, 1.0f), new Vector2(4.05f, 1.75f), new Vector2(0.1f, 1.95f) }, 0.34f),
         };
+
+        /// The parked-car model on its own (the moving car event): centred on the origin at ground level, facing +Z.
+        /// Returns the paint and dark (glass, wheels) parts plus the type's length and width.
+        public static (MeshData paint, MeshData dark, float len, float width) CarModel(int variant, CM paint)
+        {
+            var P = new ChunkSet(10000f);
+            Car(P, Vector2.zero, new Vector2(0f, 1f), paint, variant);
+            var t = CarTypes[Mathf.Abs(variant) % CarTypes.Length];
+            P.chunks.TryGetValue((0, 0, (int)paint), out var body);
+            P.chunks.TryGetValue((0, 0, (int)CM.Dark), out var dark);
+            return (body, dark, t.len, t.width);
+        }
 
         /// A parked car (~150-250 triangles): closed body and glasshouse extruded from side profiles, dark windows,
         /// six-sided wheels. Every face is wound to face outward.

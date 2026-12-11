@@ -11,7 +11,7 @@ namespace DontSayHello.EditorTools.City
         public BlockStyle style = BlockStyle.DenseBlocks;
         public float sidewalkWidth = 2.5f, buildingDepth = 12f, buildingWidth = 18f, storeyHeight = 3.2f;
         public int floorsMin = 3, floorsMax = 6, doorwaysPerBlock = 1, seed = 1;
-        public float alleyChance = 0.45f, alleyWidth = 3.2f, cornerPointChance = 0.3f, lampSpacing = 28f, minStreetWidth = 8f, streetWidth = 0f;
+        public float alleyChance = 0.45f, alleyWidth = 4.6f, cornerPointChance = 0.3f, lampSpacing = 28f, minStreetWidth = 8f, streetWidth = 0f;
         public float wallHeight = 7f, wallThickness = 2.4f, towerHeight = 10f;
         public int machinesMin = 1, machinesMax = 2;
         public float noMachineChance = 0f, machineSpacing = 400f;
@@ -35,9 +35,120 @@ namespace DontSayHello.EditorTools.City
     {
         public const float Cell = 2.5f;        // ground grid (vertex lighting needs small quads)
         public const float Slab = 0.15f;       // sidewalk height
+        public const float CurbTexLength = 1f;     // curb texture (128x32): 128 px = 1 m along the curb
+        public const float CurbTexHeight = 0.25f;  // 32 px = 25 cm; the runtime material offset puts its top edge on the curb top
         const float WaterY = -1.0f, BankBottom = -1.9f, ParapetH = 0.9f, ParapetT = 0.35f;
 
+        /// The whole town in one go (editor scene builder, tests): Plan's data and every region's geometry in one context.
         public static CityCtx Generate(CityData d, CityBuildParams prm)
+        {
+            var c = Prepare(d, prm);
+            BuildItems(c);
+            PostPasses(c, null);
+            return c;
+        }
+
+        /// The global pass: everything the game needs town-wide (spawn points, lamps, fronts, signs, labels, barriers,
+        /// machines, packs, the route and the first encounter, street names) but no geometry (the builders still run,
+        /// so every spawn point / door / alley comes out exactly as in the region builds; their meshes are thrown away).
+        public static CityCtx Plan(CityData d, CityBuildParams prm)
+        {
+            var c = Prepare(d, prm);
+            c.plan = true;
+            c.chunks.discard = true; c.props.discard = true;
+            BuildItems(c);
+            c.chunks = new ChunkSet(64f); c.props = new ChunkSet(64f);
+            c.EnsureClearIndex(); c.LampIndex();   // built now: the regions share them read-only
+            c.hasWater = HasWater(d);
+            return c;
+        }
+
+        /// Can this town be built region by region? (The raster river of traced maps is one town-wide pass.)
+        public static bool CanStream(CityCtx plan) => plan.prof.vienna && (plan.d.riverPts != null && plan.d.riverPts.Count > 1 || !plan.hasWater);
+
+        static bool HasWater(CityData d)
+        {
+            for (int y = (int)d.crop.yMin; y < (int)d.crop.yMax; y += 2)
+                for (int x = (int)d.crop.xMin; x < (int)d.crop.xMax; x += 2)
+                    if (d.At(new Vector2(x + 0.5f, y + 0.5f)) == CityClass.Water) return true;
+            return false;
+        }
+
+        public const float ChunkSize = 64f;
+
+        /// Geometry of one region (a rectangle of 64 m chunks): only the chunks inside it come back, crack-free against
+        /// the neighbouring regions (the region is built with a ring of neighbouring ground around it, welded, then cut).
+        /// Thread-safe: reads the plan, never writes to it.
+        public static CityCtx BuildRegion(CityCtx plan, RectInt chunkRect)
+        {
+            var keep = new Rect(chunkRect.x * ChunkSize, chunkRect.y * ChunkSize, chunkRect.width * ChunkSize, chunkRect.height * ChunkSize);
+            var c = new CityCtx
+            {
+                d = plan.d, prof = plan.prof, mpp = plan.mpp, inset = plan.inset, size = plan.size,
+                boundary = plan.boundary, boundaryIsBuiltArea = plan.boundaryIsBuiltArea,
+                blocks = plan.blocks, blockHash = plan.blockHash, bridgeSegs = plan.bridgeSegs,
+                planSrc = plan, area = keep, keep = keep, hasWater = plan.hasWater,
+                clearIdx = plan.clearIdx, clearShared = true,
+                vSegs = plan.vSegs, vGates = plan.vGates, vJoints = plan.vJoints, vTown = plan.vTown, riverItemBounds = plan.riverItemBounds,
+            };
+            // 1. the blocks in the region (full), 2. how far their flat pieces in the region's chunks reach (plus the
+            // river strips / decks that touch it and one ground cell patch), 3. everything else, the ground in that area
+            c.blockDone = new bool[c.blocks.Count];
+            for (int bi = 0; bi < c.blocks.Count; bi++)
+            {
+                if (!c.WantKeep(Expand(c.blocks[bi].bounds, 4f))) continue;
+                c.rng = ItemRng(c, 1, bi);
+                BuildBlockGeo(c, c.blocks[bi], false);
+                c.blockDone[bi] = true;
+            }
+            var ext = Expand(keep, 12f);
+            foreach (var kv in c.chunks.chunks)
+                if (ChunkIn(kv.Key, chunkRect) && IsFlatLayer(kv.Key.Item3))
+                    foreach (var p in kv.Value.v) if (p.x < ext.xMin || p.x > ext.xMax || p.z < ext.yMin || p.z > ext.yMax) ext = Union(ext, new Rect(p.x - 1f, p.z - 1f, 2f, 2f));
+            if (plan.riverItemBounds != null) foreach (var rb in plan.riverItemBounds) if (rb.Overlaps(keep)) ext = Union(ext, rb);
+            c.area = ext;
+            BuildItems(c);
+            // only the flat layers outside the region matter now (they split the region's edges); drop the rest early
+            foreach (var set in new[] { c.chunks, c.props })
+            {
+                var drop = new List<(int, int, int)>();
+                foreach (var kv in set.chunks)
+                    if (!ChunkIn(kv.Key, chunkRect) && (set == c.props || !IsFlatLayer(kv.Key.Item3))) drop.Add(kv.Key);
+                foreach (var k in drop) { MeshData.Return(set.chunks[k]); set.chunks.Remove(k); }
+            }
+            PostPasses(c, chunkRect);
+            {
+                var drop = new List<(int, int, int)>();
+                foreach (var kv in c.chunks.chunks) if (!ChunkIn(kv.Key, chunkRect)) drop.Add(kv.Key);
+                foreach (var k in drop) { MeshData.Return(c.chunks.chunks[k]); c.chunks.chunks.Remove(k); }
+            }
+            c.normalReport = CheckNormals(c);
+            return c;
+        }
+
+        static bool ChunkIn((int, int, int) k, RectInt r) => k.Item1 >= r.xMin && k.Item1 < r.xMax && k.Item2 >= r.yMin && k.Item2 < r.yMax;
+        public static Rect Expand(Rect r, float m) => Rect.MinMaxRect(r.xMin - m, r.yMin - m, r.xMax + m, r.yMax + m);
+        static Rect Union(Rect a, Rect b) => Rect.MinMaxRect(Mathf.Min(a.xMin, b.xMin), Mathf.Min(a.yMin, b.yMin), Mathf.Max(a.xMax, b.xMax), Mathf.Max(a.yMax, b.yMax));
+        static Rect BoundsOf(IList<Vector2> pts, float m)
+        {
+            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+            foreach (var p in pts) { x0 = Mathf.Min(x0, p.x); y0 = Mathf.Min(y0, p.y); x1 = Mathf.Max(x1, p.x); y1 = Mathf.Max(y1, p.y); }
+            return Rect.MinMaxRect(x0 - m, y0 - m, x1 + m, y1 + m);
+        }
+
+        /// A random stream for one item (block, house, viaduct bay...): the same in the plan, in every region that
+        /// builds the item and in the full build, whatever else gets built before it.
+        public static System.Random ItemRng(CityCtx c, int kind, int idx)
+            => new System.Random(unchecked(c.prof.seed * 73856093 ^ (kind + 1) * 19349663 ^ (idx + 1) * 83492791));
+        static float Hash01(CityCtx c, int kind, int idx)
+        {
+            uint h = unchecked((uint)(c.prof.seed * 73856093 ^ (kind + 1) * 19349663 ^ (idx + 1) * 83492791));
+            h ^= h >> 16; h *= 0x7feb352d; h ^= h >> 15; h *= 0x846ca68b; h ^= h >> 16;
+            return (h & 0xFFFFFF) / 16777216f;
+        }
+
+        /// Boundary, blocks, block kinds, bridges: the shared base of the plan and the full build.
+        static CityCtx Prepare(CityData d, CityBuildParams prm)
         {
             var c = new CityCtx { d = d, prof = prm, mpp = d.mpp, rng = new System.Random(prm.seed) };
             c.inset = Mathf.Max(0f, (prm.minStreetWidth - d.roadWidthPx * d.mpp) * 0.5f);
@@ -55,28 +166,100 @@ namespace DontSayHello.EditorTools.City
                 if (pts.Count >= 3) { var h = Poly.ConvexHull(pts); if (Poly.SignedArea(h) < 0f) h.Reverse(); c.boundary = Poly.InsetConvex(h, -0f); c.boundaryIsBuiltArea = true; }
             }
             AssignBlockKinds(c);
-            foreach (var br in d.bridges) c.bridgeSegs.Add((c.W(br.a), c.W(br.b)));
+            // bridges along the street graph's bridge edges (node to node): the analysis snaps a bridge's ends to the
+            // nearest street nodes, up to ~5 m off the generator's bridge line, and a deck on the old line left the
+            // street line hanging over the water (the "street holes on Water" at the big sizes)
+            foreach (var e in d.roads.edges) if (e.bridge && e.pts.Count >= 2) c.bridgeSegs.Add((c.W(e.pts[0]), c.W(e.pts[e.pts.Count - 1])));
+            int fromGraph = c.bridgeSegs.Count;
+            foreach (var br in d.bridges)
+            {
+                Vector2 a = c.W(br.a), b = c.W(br.b); bool have = false;
+                for (int i = 0; i < fromGraph && !have; i++)
+                {
+                    var s0 = c.bridgeSegs[i];
+                    have = ((s0.a - a).magnitude < 12f && (s0.b - b).magnitude < 12f) || ((s0.a - b).magnitude < 12f && (s0.b - a).magnitude < 12f);
+                }
+                if (!have) c.bridgeSegs.Add((a, b));   // a bridge the analysis couldn't join to the streets
+            }
             foreach (var bs in c.bridgeSegs)
             {
                 var bd = (bs.b - bs.a).normalized;
                 for (float t = 0f; t <= 12f; t += 3f) { c.keepClear.Add((bs.a - bd * t, 7f)); c.keepClear.Add((bs.b + bd * t, 7f)); }
             }
-            if (prm.vienna) BuildRiverGround(c, c.size); else BuildGround(c, c.size);
-            foreach (var b in c.blocks) BuildBlockGeo(c, b);
-            foreach (var h in d.houses)
+            return c;
+        }
+
+        /// Every builder, in order. Full build: everything. Plan: data only. Region: only the items that touch it.
+        /// Time spent per stage in region builds (ms, summed over all threads): ground, blocks, viaduct+houses+backstop, furniture, grid+weld, coverage+uv+normals.
+        public static readonly long[] RegionStageMs = new long[6];
+        static void Stage(CityCtx c, int i, System.Diagnostics.Stopwatch sw) { if (c.planSrc != null) System.Threading.Interlocked.Add(ref RegionStageMs[i], sw.ElapsedMilliseconds); sw.Restart(); }
+
+        static void BuildItems(CityCtx c)
+        {
+            var d = c.d; var prm = c.prof;
+            bool region = c.planSrc != null;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            if (prm.vienna && d.riverPts != null && d.riverPts.Count > 1) BuildSmoothRiverGround(c, c.size);
+            else if (prm.vienna) { if (region) DryGround(c); else if (!c.plan) BuildRiverGround(c, c.size); }
+            else if (!c.plan) BuildGround(c, c.size);
+            Stage(c, 0, sw);
+            for (int bi = 0; bi < c.blocks.Count; bi++)
             {
-                var w = ToWorld(c, h);
-                if (w != null && InCrop(c, w[0], c.size) && InTown(c, w[0], 0f)) ExtrudeShape(c, w, c.rng.Next(1, 3) * prm.storeyHeight, true);
+                var b = c.blocks[bi];
+                if (c.blockDone != null && c.blockDone[bi]) continue;
+                bool full = c.blockDone == null && c.WantKeep(Expand(b.bounds, 4f));
+                if (!full && !c.WantArea(Expand(b.bounds, 2f))) continue;
+                c.rng = ItemRng(c, 1, bi);
+                BuildBlockGeo(c, b, !full);
             }
-            if (prm.vienna) BuildViaduct(c); else BuildWalls(c);
-            Backstop(c, c.size);
-            BuildLamps(c, c.size);
+            Stage(c, 1, sw);
+            if (!c.plan)
+                for (int hi = 0; hi < d.houses.Count; hi++)
+                {
+                    var w = ToWorld(c, d.houses[hi]);
+                    if (w == null || !InCrop(c, w[0], c.size) || !InTown(c, w[0], 0f) || !c.WantKeep(BoundsOf(w, 1f))) continue;
+                    c.rng = ItemRng(c, 2, hi);
+                    ExtrudeShape(c, w, c.rng.Next(1, 3) * prm.storeyHeight, true);
+                }
+            if (prm.vienna) BuildViaduct(c); else if (!c.plan) BuildWalls(c);
+            if (region) c.lampsShared = c.planSrc.lamps;   // park lamps made by the blocks above stay local; the furniture needs all lamps
+            if (!c.plan) Backstop(c, c.size);
+            if (!region) { c.rng = ItemRng(c, 3, 0); BuildLamps(c, c.size); }
+            Stage(c, 2, sw);
             if (prm.vienna) StreetFurniture(c);
+            Stage(c, 3, sw);
+            if (region) return;
             PlaceMachines(c);
             PlacePacks(c);
+            PlaceDrinks(c);
             PlaceFirstEncounter(c);
-            c.normalReport = CheckNormals(c);
-            return c;
+            c.rng = ItemRng(c, 4, 0);
+            BridgeEndSpawns(c);
+            FilterSpawns(c);
+        }
+
+        /// Grid cut, seam welding, street coverage check, world UVs, normals check. region = only count street samples in it.
+        static void PostPasses(CityCtx c, RectInt? region)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            int gridCut = SplitFlatToGrid(c);
+            float tGrid = sw.ElapsedMilliseconds / 1000f; sw.Restart();
+            int tj = WeldFlat(c, region);
+            float tWeld = sw.ElapsedMilliseconds / 1000f;
+            int left = 0, passes = 1;
+            for (; passes < 4; passes++) { left = WeldFlat(c, region); if (left == 0) break; }
+            if (region.HasValue) System.Threading.Interlocked.Add(ref RegionStageMs[4], sw.ElapsedMilliseconds + (long)(tGrid * 1000f));
+            sw.Restart();
+            var holeList = new List<Vector2>();
+            Rect? cover = region.HasValue ? new Rect(region.Value.x * ChunkSize, region.Value.y * ChunkSize, region.Value.width * ChunkSize, region.Value.height * ChunkSize) : (Rect?)null;
+            int holes = CheckStreetCoverage(c, out int samples, holeList, cover);
+            var hs = new System.Text.StringBuilder();
+            for (int i = 0; i < Mathf.Min(6, holeList.Count); i++) { var hp = holeList[i]; hs.Append($" ({hp.x:0},{hp.y:0}) {c.d.At(c.Px(hp))}"); }
+            WorldGroundUVs(c);
+            c.gridCut = gridCut; c.tjFound = tj; c.tjLeft = left; c.streetHoles = holes; c.streetSamples = samples;
+            c.seamReport = $"surface grid: {gridCut} big triangles cut in {tGrid:0.00} s; seams: {tj} T-junctions welded in {tWeld:0.0} s ({left} left after {passes} passes), street holes {holes}/{samples} samples{hs}";
+            if (!region.HasValue) c.normalReport = CheckNormals(c);
+            else System.Threading.Interlocked.Add(ref RegionStageMs[5], sw.ElapsedMilliseconds);
         }
 
         /// Safety floor 25 cm under the whole city (20 m grid, own vertices per chunk): no gap in the ground can ever be
@@ -85,8 +268,16 @@ namespace DontSayHello.EditorTools.City
         {
             const float S = 20f, Y = -0.25f;
             int nx = Mathf.CeilToInt(size.x / S), nz = Mathf.CeilToInt(size.y / S);
-            for (int j = 0; j < nz; j++)
-                for (int i = 0; i < nx; i++)
+            int i0 = 0, j0 = 0, i1 = nx, j1 = nz;
+            if (c.keep != null)
+            {
+                // region: the cells whose centre (= chunk anchor) is inside it
+                var k = c.keep.Value;
+                i0 = Mathf.Max(0, Mathf.CeilToInt(k.xMin / S - 0.5f)); i1 = Mathf.Min(nx, Mathf.CeilToInt(k.xMax / S - 0.5f));
+                j0 = Mathf.Max(0, Mathf.CeilToInt(k.yMin / S - 0.5f)); j1 = Mathf.Min(nz, Mathf.CeilToInt(k.yMax / S - 0.5f));
+            }
+            for (int j = j0; j < j1; j++)
+                for (int i = i0; i < i1; i++)
                 {
                     Vector2 a = new Vector2(i, j) * S, b = a + Vector2.one * S;
                     // not near the river: its banks and quays go below this level
@@ -128,7 +319,7 @@ namespace DontSayHello.EditorTools.City
         {
             var rng = new System.Random(c.prof.seed * 53 + 17);
             // ~7 in a small town, scaling with the area (the road graph double-counts, so go by size)
-            int want = Mathf.Clamp(Mathf.RoundToInt(c.size.x * c.size.y / 68000f), 4, 48);
+            int want = Mathf.Clamp(Mathf.RoundToInt(c.size.x * c.size.y / 68000f * Difficulty.PackMultiplier), 2, 72);
             var cands = new List<Vector2>();
             foreach (var f in c.fronts)
             {
@@ -152,14 +343,15 @@ namespace DontSayHello.EditorTools.City
             }
         }
 
-        /// Cigarette machines: exceptionally rare. On a street facade near a corner and a lamp, far apart, not near the start.
+        /// Cigarette machines: rare, but every town has some (the phone routes to the nearest): Small 1, Medium 2, Big 2,
+        /// Giant 3, Gargantuan 4 (by the town's radius). On a street facade near a corner and a lamp, far apart, never
+        /// within 80 m of the start; if that can't place enough, the lamp rule and then the spacing are loosened step by step.
         public static void PlaceMachines(CityCtx c)
         {
             var prm = c.prof;
             var rng = new System.Random(prm.seed * 31 + 7);
-            if (rng.NextDouble() < prm.noMachineChance) return;
-            int want = rng.Next(Mathf.Min(prm.machinesMin, prm.machinesMax), Mathf.Max(prm.machinesMin, prm.machinesMax) + 1);
-            if (want <= 0) return;
+            float radius = Mathf.Max(c.size.x, c.size.y) * 0.5f;
+            int want = radius < 640f ? 1 : radius < 1330f ? 2 : radius < 2000f ? 3 : 4;
             var cands = new List<(Vector2 p, Vector2 o, float lamp)>();
             foreach (var f in c.fronts)
             {
@@ -168,22 +360,22 @@ namespace DontSayHello.EditorTools.City
                 var d = e / len;
                 foreach (var p in new[] { f.a + d * 1.4f, f.b - d * 1.4f })
                 {
-                    if ((p - prm.avoidPoint).magnitude < 80f) continue;
-                    float best = float.MaxValue;
-                    foreach (var l in c.lamps) best = Mathf.Min(best, (new Vector2(l.pos.x, l.pos.z) - p).magnitude);
+                    if ((p - prm.avoidPoint).magnitude < 80f || !InTown(c, p, -3f)) continue;
+                    float best = Mathf.Min(c.LampIndex().Nearest(p, 14.01f), 1e8f);   // only "within 14 m" matters below
                     cands.Add((p, f.outward, best));
                 }
             }
             for (int i = cands.Count - 1; i > 0; i--) { int k = rng.Next(i + 1); var tmp = cands[i]; cands[i] = cands[k]; cands[k] = tmp; }
-            foreach (float lampLimit in new[] { 14f, 1e9f })
-                foreach (var cnd in cands)
-                {
-                    if (c.machines.Count >= want) return;
-                    if (cnd.lamp > lampLimit) continue;
-                    bool ok = true;
-                    foreach (var m in c.machines) if ((m.pos - cnd.p).magnitude < prm.machineSpacing) { ok = false; break; }
-                    if (ok && c.Clear(cnd.p, 1f)) c.machines.Add((cnd.p, cnd.o));
-                }
+            foreach (float spacing in new[] { prm.machineSpacing, prm.machineSpacing * 0.5f, prm.machineSpacing * 0.25f, 60f })
+                foreach (float lampLimit in new[] { 14f, 1e9f })
+                    foreach (var cnd in cands)
+                    {
+                        if (c.machines.Count >= want) return;
+                        if (cnd.lamp > lampLimit) continue;
+                        bool ok = true;
+                        foreach (var m in c.machines) if ((m.pos - cnd.p).magnitude < spacing) { ok = false; break; }
+                        if (ok && c.Clear(cnd.p, 1f)) c.machines.Add((cnd.p, cnd.o));
+                    }
         }
 
         public enum CM { Asphalt, Ground, Sidewalk, Curb, FacadeA, FacadeB, Plaster, Roof, Stone, Water, Door, Fence, Wood, Bark, Metal, Brick, Concrete, Graffiti, ShopA, ShopB, Tower, Slab, CarA, CarB, Poster, Dark, Shrub, Grass, Count }
@@ -194,7 +386,7 @@ namespace DontSayHello.EditorTools.City
             public List<Vector2> p0, p1;     // curb line, building line (world, convex CCW)
             public Rect bounds;
             public bool regular;
-            public int kind;                 // 0 Gründerzeit ring, 1 high-rise, 2 Gemeindebau slabs
+            public int kind;                 // 0 Gründerzeit ring, 1 high-rise, 2 Gemeindebau slabs, 3 U-shaped court open to the street
         }
 
         public class CityCtx
@@ -209,28 +401,81 @@ namespace DontSayHello.EditorTools.City
             public List<(Vector2 a, Vector2 b)> bridgeSegs = new List<(Vector2, Vector2)>();
             /// Spots street furniture must leave free: park gates, bridge approaches, doorways.
             public readonly List<(Vector2 p, float r)> keepClear = new List<(Vector2, float)>();
-            public bool Clear(Vector2 p, float r) { foreach (var k in keepClear) if ((k.p - p).sqrMagnitude < (k.r + r) * (k.r + r)) return false; return true; }
+            public PointIndex clearIdx; public bool clearShared;
+            public void EnsureClearIndex() { if (!clearShared && (clearIdx == null || clearIdx.Count != keepClear.Count)) clearIdx = new PointIndex(keepClear); }
+            public bool Clear(Vector2 p, float r) { EnsureClearIndex(); return !clearIdx.Any(p, r); }
             public readonly List<(SpawnSpot kind, Vector2 pos, Vector2 forward, float depth)> spawns = new List<(SpawnSpot, Vector2, Vector2, float)>();
-            public readonly List<(Vector3 pos, float yaw)> lamps = new List<(Vector3, float)>();
+            readonly List<(Vector3 pos, float yaw)> ownLamps = new List<(Vector3, float)>();
+            public List<(Vector3 pos, float yaw)> lampsShared;
+            /// Street lamps (a region build reads the plan's list).
+            public List<(Vector3 pos, float yaw)> lamps => lampsShared ?? ownLamps;
+            PointIndex lampIdx;
+            /// Lamp posts near p (spatial index, rebuilt when the list grows).
+            public PointIndex LampIndex()
+            {
+                if (lampsShared != null && planSrc != null && lampsShared == planSrc.lamps) return planSrc.lampIdx;
+                if (lampIdx == null || lampIdx.Count != lamps.Count)
+                {
+                    var pts = new List<(Vector2, float)>(lamps.Count);
+                    foreach (var l in lamps) pts.Add((new Vector2(l.pos.x, l.pos.z), 0f));
+                    lampIdx = new PointIndex(pts);
+                }
+                return lampIdx;
+            }
+
+            // ---- streaming
+            /// Data-only pass: geometry goes to a scratch mesh (see Plan).
+            public bool plan;
+            /// Region build: the plan it reads, the chunks it keeps (keep) and the ground around them it builds for the seams (area).
+            public CityCtx planSrc;
+            public Rect? area, keep;
+            public bool WantArea(Rect b) => area == null || area.Value.Overlaps(b);
+            public bool WantKeep(Rect b) => keep == null || keep.Value.Overlaps(b);
+            public bool KeepPt(Vector2 p, float r = 0f) => keep == null || (p.x >= keep.Value.xMin - r && p.y >= keep.Value.yMin - r && p.x < keep.Value.xMax + r && p.y < keep.Value.yMax + r);
+            public bool hasWater;
+            public bool[] blockDone;   // region: blocks already built
+            public List<Rect> riverItemBounds;   // smooth river: bounds of every water segment and bridge deck (their flat pieces)
+            public List<(Vector2 a, Vector2 b)> vSegs; public List<Vector2> vGates, vJoints; public Vector2 vTown;   // viaduct, computed once
+            public int gridCut, tjFound, tjLeft, streetHoles, streetSamples;
             public readonly List<(Vector2 pos, Vector2 outward)> machines = new List<(Vector2, Vector2)>();
             /// Crumpled cigarette packs on the ground (1-2 cigarettes each).
             public int alleyCount;
+            /// Spawn positions at the mouths of the cluttered dead-end stalker alleys (the only places Step Out uses).
+            public readonly HashSet<Vector2> stalkerAlleyMouths = new HashSet<Vector2>();
+            /// Spawn points dropped by FilterSpawns: in a lamp's light, on the road, in the water / outside the town.
+            public int spawnsLit, spawnsRoad, spawnsOut;
             public readonly List<(Vector2 pos, float yaw, int count)> packs = new List<(Vector2, float, int)>();
-            public string normalReport = "";
+            public string normalReport = "", seamReport = "";
             public List<Vector2> boundary;          // playable area (CCW, world); null = everything
             public bool boundaryIsBuiltArea;
             public readonly List<(Vector2 a, Vector2 b)> wallSegs = new List<(Vector2, Vector2)>();       // the viaduct's pieces (barriers follow them)
             public readonly List<(Vector2 a, Vector2 b)> riverBarriers = new List<(Vector2, Vector2)>();   // invisible walls on the river edge
+            public readonly List<List<Vector2>> riverQuads = new List<List<Vector2>>();   // smooth river: water area (world, convex CCW quads)
             public readonly List<(Vector2 a, Vector2 b)> parkPaths = new List<(Vector2, Vector2)>();
+            /// Every bench (park sides, park walks, U-court yards), for counting and for things put on benches.
+            public readonly List<Vector2> benches = new List<Vector2>();
+            /// Cigarette packs lying on a bench (world position of the seat), 1-2 cigarettes: one in every U court.
+            public readonly List<(Vector3 pos, float yaw, int count)> benchPacks = new List<(Vector3, float, int)>();
+            public int uCourts;
+            /// Every building's ground outline (world, metres): the phone map fills these and nothing else.
+            public readonly List<Vector2[]> footprints = new List<Vector2[]>();
             public ChunkSet props = new ChunkSet(64f);   // small street furniture (hidden on low quality)
             public readonly List<(Vector3 pos, float yaw, string text, float lineHeight)> labels = new List<(Vector3, float, string, float)>();
             /// Street name per road edge (index into d.roads.edges); filled by StreetFurniture.
             public Dictionary<int, string> streetNames;
             public readonly List<(Vector3 pos, float yaw, string text)> signs = new List<(Vector3, float, string)>();
             public readonly List<(Vector3 pos, float intensity, float range)> lights = new List<(Vector3, float, float)>();
+            /// Stalker alleys: the two side walls (mouth end -> back end), the clutter side (+1 = wall B, -1 = wall A), a hash per alley.
+            public readonly List<Alley> alleys = new List<Alley>();
+            /// Spray pieces on alley walls: centre, facing yaw, a hash that picks the piece (Graffiti.cs).
+            public readonly List<(Vector3 pos, float yaw, int pick)> graffiti = new List<(Vector3, float, int)>();
+            /// Crimson Stag cans standing in stalker alleys (40% of them): floor position, yaw (forward = towards the mouth, off the wall).
+            public readonly List<(Vector3 pos, float yaw)> drinks = new List<(Vector3, float)>();
             public Vector2 size;
             public List<(Vector2 a, Vector2 b, Vector2 outward, BlockGeo blk)> fronts = new List<(Vector2, Vector2, Vector2, BlockGeo)>();
             public int buildings;
+            /// Window walls (front a->b, window tile width, storey height, building height); windows sit centred in each tile.
+            public readonly List<(Vector2 a, Vector2 b, float tile, float storey, float h)> windowWalls = new List<(Vector2, Vector2, float, float, float)>();
             // the scripted first encounter (on the route start -> office)
             public bool hasEncounter;
             public Vector2 encounterPos, encounterFacing;
@@ -483,7 +728,8 @@ namespace DontSayHello.EditorTools.City
 
         // ------------------------------------------------------------------ blocks: sidewalks, buildings, spawn points
 
-        public static void BuildBlockGeo(CityCtx c, BlockGeo g)
+        /// groundOnly: just the sidewalk, fill and curb (a region builds them around itself for the seams).
+        public static void BuildBlockGeo(CityCtx c, BlockGeo g, bool groundOnly = false)
         {
             var prof = c.prof;
             if (g.regular)
@@ -513,15 +759,18 @@ namespace DontSayHello.EditorTools.City
                     bool dense = prof.style == BlockStyle.DenseBlocks && !g.src.Park && g.kind == 0;
                     var fill = dense ? Poly.InsetConvex(g.p0, prof.sidewalkWidth + prof.buildingDepth - 0.3f) : innerEdge;
                     if (fill.Count >= 3 && (!dense || CourtyardOf(c, g) != null))
-                        c.M(Poly.Centroid(fill), g.src.Park || g.kind == 2 ? CM.Ground : CM.Sidewalk).Flat(fill, Slab, 10f);
+                        c.M(Poly.Centroid(fill), g.src.Park || g.kind == 2 || g.kind == 3 ? CM.Ground : CM.Sidewalk).Flat(fill, Slab, 10f);
                 }
                 else c.M(Poly.Centroid(g.p0), CM.Sidewalk).Flat(g.p0, Slab, 10f);
+                float curbU = 0f;   // u runs on around the whole block: no texture jump at the corners
                 for (int i = 0; i < g.p0.Count; i++)
                 {
                     Vector2 a = g.p0[i], b = g.p0[(i + 1) % g.p0.Count];
-                    c.M((a + b) * 0.5f, CM.Curb).Wall(a, b, -0.05f, Slab, Cell, null, 0f, 1f, 1f);
+                    c.M((a + b) * 0.5f, CM.Curb).Wall(a, b, -0.4f, Slab, Cell, null, curbU, CurbTexLength, CurbTexHeight);   // deep: a crack at its foot shows curb, never the void
+                    curbU += (b - a).magnitude;
                 }
             }
+            if (groundOnly) return;
 
             if (!g.regular || prof.style == BlockStyle.AsDrawn)
             {
@@ -539,6 +788,7 @@ namespace DontSayHello.EditorTools.City
             if (g.p1 == null) return;
             if (g.kind == 1) { HighRiseBlock(c, g); return; }
             if (g.kind == 2) { GemeindebauBlock(c, g); return; }
+            if (g.kind == 3) { UCourtBlock(c, g); return; }
             RingBuildings(c, g);
         }
 
@@ -550,9 +800,63 @@ namespace DontSayHello.EditorTools.City
             return inner.Count >= 3 && Poly.SignedArea(inner) >= 30f ? inner : null;
         }
 
+        public struct Alley { public Vector2 mouth, inward, a0, a1, b0, b1; public float depth; public int clutterSide; public uint hash; }
+
+        /// Same alley, same number on every pass (plan, region, full build): from the seed and the mouth position.
+        public static uint AlleyHash(CityCtx c, Vector2 mouth, int kind)
+            => unchecked((uint)(c.prof.seed * 73856093 ^ Mathf.RoundToInt(mouth.x * 4f) * 19349663 ^ Mathf.RoundToInt(mouth.y * 4f) * 83492791 ^ (kind + 7) * 2654435761u));
+        public static float AlleyRoll(CityCtx c, Vector2 mouth, int kind) { uint h = AlleyHash(c, mouth, kind); h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12; return (h & 0xffffff) / 16777216f; }
+
+        public const float GraffitiChance = 0.4f;
+        public const float DrinkChance = 0.4f;
+
+        /// Crimson Stag: a can in 40% of the stalker alleys (same roll on every pass: from the seed and the mouth), on the
+        /// floor by the clear wall (the side without the bin and crates), past the pallet: 3-4.5 m in, short of the back clutter.
+        public static void PlaceDrinks(CityCtx c)
+        {
+            foreach (var al in c.alleys)
+            {
+                if (AlleyRoll(c, al.mouth, 23) >= DrinkChance) continue;
+                Vector2 f = al.clutterSide > 0 ? al.a0 : al.b0, k = al.clutterSide > 0 ? al.a1 : al.b1;
+                float L = (k - f).magnitude; if (L < 5f) continue;
+                var wd = (k - f) / L;
+                var n = new Vector2(-wd.y, wd.x);
+                Vector2 other = al.clutterSide > 0 ? (al.b0 + al.b1) * 0.5f : (al.a0 + al.a1) * 0.5f;
+                if (Vector2.Dot(n, other - f) < 0f) n = -n;   // into the alley
+                // near the mouth, where the street light still reaches (3-4.5 m in, it stood in the alley's dark and nobody
+                // saw one), but just past the pallet AlleyEnd leans on this wall (1.1 m wide, centred min(1.4, depth/4) in)
+                float pallet = Mathf.Min(1.4f, al.depth * 0.25f);
+                float along = Mathf.Min(pallet + 0.9f + 0.5f * AlleyRoll(c, al.mouth, 24), L - 2.6f);
+                var p = f + wd * along + n * 0.32f;
+                if (!InTown(c, p, 1f) || c.d.At(c.Px(p)) == CityClass.Water) continue;
+                var fw = (-al.inward + n * 0.45f).normalized;   // towards the mouth and off the wall ('drinks tp' lands 1.3 m along it)
+                float yaw = Mathf.Atan2(fw.x, fw.y) * Mathf.Rad2Deg;
+                c.drinks.Add((new Vector3(p.x, Slab, p.y), yaw));
+            }
+        }
+
+        /// A spray piece on the clear side wall (the clutter is on the other one), a few metres in, facing across the alley.
+        static void AlleyGraffiti(CityCtx c, Alley al)
+        {
+            if (AlleyRoll(c, al.mouth, 21) >= GraffitiChance) return;
+            // clear wall: the side without the bin and crates (the pallet and drainpipe stay within 2 m of the mouth)
+            Vector2 f = al.clutterSide > 0 ? al.a0 : al.b0, k = al.clutterSide > 0 ? al.a1 : al.b1;
+            float L = (k - f).magnitude; if (L < 5.1f) return;
+            var wd = (k - f) / L;
+            var n = new Vector2(-wd.y, wd.x);
+            Vector2 other = al.clutterSide > 0 ? (al.b0 + al.b1) * 0.5f : (al.a0 + al.a1) * 0.5f;
+            if (Vector2.Dot(n, other - f) < 0f) n = -n;   // into the alley
+            const float W = 1.7f;
+            float along = Mathf.Min(2.2f + W * 0.5f + 0.4f, (2.2f + L - 1.2f) * 0.5f);
+            var p = f + wd * along + n * 0.03f;
+            c.graffiti.Add((new Vector3(p.x, Slab + 1.45f, p.y), Mathf.Atan2(n.x, n.y) * Mathf.Rad2Deg, (int)(AlleyHash(c, al.mouth, 22) & 0x7fffffff)));
+        }
+
         public class Bldg { public Vector2 f0, f1, b0, b1; public float h; public bool gapAfter; public int edge; public bool door, shop, shopB; public CM facade; }
 
-        public static void RingBuildings(CityCtx c, BlockGeo g)
+        /// openEdge >= 0: that street side stays open (a U around a courtyard you can walk into: walls on the court
+        /// side, no alleys, no seal over the court).
+        public static void RingBuildings(CityCtx c, BlockGeo g, int openEdge = -1)
         {
             var prof = c.prof;
             var p = g.p1;
@@ -570,30 +874,39 @@ namespace DontSayHello.EditorTools.City
             // the courtyard is sealed (built over below the roofs); instead 0-2 dark dead-end alleys are cut into the
             // ring from the street, on different sides, as deep as the buildings (a back wall with a gate ends them)
             var alleys = new HashSet<(int edge, int at)>();
-            if (court)
+            if (court && openEdge < 0)
             {
                 int want = c.rng.NextDouble() < prof.alleyChance ? (c.rng.NextDouble() < 0.45 ? 2 : 1) : 0;
                 var edges = new List<int>(); for (int i = 0; i < n; i++) if (counts[i] >= 2) edges.Add(i);
                 edges.Sort((x, y) => (p[(y + 1) % n] - p[y]).sqrMagnitude.CompareTo((p[(x + 1) % n] - p[x]).sqrMagnitude));
                 for (int k = 0; k < edges.Count && alleys.Count < want; k++) alleys.Add((edges[k], c.rng.Next(1, counts[edges[k]])));
             }
+            var openL = new List<bool>(); var openR = new List<bool>();   // full side wall at the open side's ends
             for (int i = 0; i < n; i++)
             {
+                if (i == openEdge) continue;
                 Vector2 pa = p[i], pb = p[(i + 1) % n], qa = q[i], qb = q[(i + 1) % n];
                 for (int j = 0; j < counts[i]; j++)
                 {
+                    openL.Add(openEdge >= 0 && i == (openEdge + 1) % n && j == 0);
+                    openR.Add(openEdge >= 0 && i == (openEdge + n - 1) % n && j == counts[i] - 1);
                     float t0 = j / (float)counts[i], t1 = (j + 1) / (float)counts[i];
                     var b = new Bldg { f0 = Vector2.Lerp(pa, pb, t0), f1 = Vector2.Lerp(pa, pb, t1), b0 = Vector2.Lerp(qa, qb, t0), b1 = Vector2.Lerp(qa, qb, t1), edge = i };
                     b.h = c.rng.Next(prof.floorsMin, prof.floorsMax + 1) * prof.storeyHeight;
                     b.shop = prof.vienna && c.rng.NextDouble() < prof.shopChance; b.shopB = c.rng.NextDouble() < 0.4;
                     if (alleys.Contains((i, j + 1))) { b.gapAfter = true; Shorten(b, prof.alleyWidth / 2f, false); }
                     if (alleys.Contains((i, j))) Shorten(b, prof.alleyWidth / 2f, true);
+                    // straight alleys: the walls of a gap run straight in from the street, not skewed towards the courtyard corners
+                    if (court && b.gapAfter) b.b1 = ClosestOnPoly(inner, b.f1);
+                    if (court && alleys.Contains((i, j))) b.b0 = ClosestOnPoly(inner, b.f0);
                     list.Add(b);
                 }
             }
             // doorways (recessed, the stalker can stand in them)
-            int doors = Mathf.Min(prof.doorwaysPerBlock, list.Count);
-            for (int k = 0; k < doors * 3 && doors > 0; k++)
+            // about one every 25 m of frontage (spawn points), at least doorwaysPerBlock
+            float frontage = 0f; foreach (var b0 in list) frontage += (b0.f1 - b0.f0).magnitude;
+            int doors = Mathf.Min(Mathf.Max(prof.doorwaysPerBlock, Mathf.RoundToInt(frontage / 25f)), list.Count);
+            for (int k = 0; k < doors * 4 && doors > 0; k++)
             {
                 var b = list[c.rng.Next(list.Count)];
                 if (b.door || (b.f1 - b.f0).magnitude < 7f) continue;
@@ -605,8 +918,8 @@ namespace DontSayHello.EditorTools.City
                 var b = list[k];
                 var prev = list[(k + list.Count - 1) % list.Count];
                 var next = list[(k + 1) % list.Count];
-                float hl = prev.gapAfter ? 0f : prev.h, hr = b.gapAfter ? 0f : next.h;
-                BuildingGeo(c, b, hl, hr, false, k % 2 == 0 ? CM.FacadeA : CM.FacadeB);   // no court walls: the court is sealed
+                float hl = prev.gapAfter || openL[k] ? 0f : prev.h, hr = b.gapAfter || openR[k] ? 0f : next.h;
+                BuildingGeo(c, b, hl, hr, openEdge >= 0, k % 2 == 0 ? CM.FacadeA : CM.FacadeB);   // court walls only round an open court (else it is sealed)
                 c.buildings++;
                 c.fronts.Add((b.f0, b.f1, Outward(b.f0, b.f1), g));
                 if (b.gapAfter)
@@ -617,17 +930,22 @@ namespace DontSayHello.EditorTools.City
                     Vector2 back = (b.b1 + next.b0) * 0.5f;
                     float depth = Mathf.Max(3f, (mouth - back).magnitude);
                     Spawn(c, SpawnSpot.AlleyMouth, mouth + outw * 0.3f, outw, depth);
-                    AlleyEnd(c, b.b1, next.b0, -outw, depth);
+                    c.stalkerAlleyMouths.Add(mouth + outw * 0.3f);
+                    float clutter = AlleyEnd(c, b.b1, next.b0, -outw, depth, Mathf.Min(b.h, next.h));
+                    var al = new Alley { mouth = mouth, inward = -outw, depth = depth, a0 = b.f1, a1 = b.b1, b0 = next.f0, b1 = next.b0, clutterSide = clutter > 0f ? 1 : -1, hash = AlleyHash(c, mouth, 0) };
+                    c.alleys.Add(al);
+                    AlleyGraffiti(c, al);
                     c.alleyCount++;
                 }
             }
             // seal the courtyard: one mass up to just under the lowest roof around it, its walls are the alleys' back walls
-            if (court)
+            if (court && openEdge < 0)
             {
                 float hMin = float.MaxValue; foreach (var b in list) hMin = Mathf.Min(hMin, b.h);
                 var mass = Poly.InsetConvex(inner, -0.05f);
                 if (mass.Count >= 3)
                 {
+                    c.footprints.Add(mass.ToArray());   // the sealed courtyard is building on the map too
                     var mm = c.M(Poly.Centroid(mass), CM.Plaster);
                     for (int i = 0; i < mass.Count; i++) mm.Wall(mass[i], mass[(i + 1) % mass.Count], 0f, hMin - 0.4f, 4f, null, 0f, 4f, 4f);
                     c.M(Poly.Centroid(mass), CM.Roof).Flat(mass, hMin - 0.4f, 4f);
@@ -637,16 +955,22 @@ namespace DontSayHello.EditorTools.City
             for (int i = 0; i < n; i++)
             {
                 Vector2 a = p[(i + n - 1) % n], v = p[i], bnext = p[(i + 1) % n];
-                if (Vector2.Angle(v - a, bnext - v) < 35f || c.rng.NextDouble() > prof.cornerPointChance) continue;
-                bool alongNext = c.rng.NextDouble() < 0.5;
-                Vector2 dir = alongNext ? (bnext - v).normalized : (a - v).normalized;
-                Vector2 outw = alongNext ? Outward(v, bnext) : Outward(a, v);
-                Spawn(c, SpawnSpot.Corner, v + dir * 1.3f + outw * 0.9f, -dir, 3f);
+                if (Vector2.Angle(v - a, bnext - v) < 35f) continue;
+                // every street corner: just round it on one side, and half the time on the other side too
+                bool first = c.rng.NextDouble() < 0.5, both = c.rng.NextDouble() < Mathf.Max(0.5f, prof.cornerPointChance);
+                foreach (bool alongNext in new[] { first, !first })
+                {
+                    Vector2 dir = alongNext ? (bnext - v).normalized : (a - v).normalized;
+                    Vector2 outw = alongNext ? Outward(v, bnext) : Outward(a, v);
+                    Spawn(c, SpawnSpot.Corner, v + dir * 1.3f + outw * 0.9f, -dir, 3f);
+                    if (!both) break;
+                }
             }
         }
 
         /// Dead end of an alley: a locked metal gate in the back wall, bins and clutter against it, a deep spawn spot.
-        static void AlleyEnd(CityCtx c, Vector2 l, Vector2 r, Vector2 inward, float depth)
+        /// Returns the side the bin and crates stand on (+1 = towards r, -1 = towards l).
+        static float AlleyEnd(CityCtx c, Vector2 l, Vector2 r, Vector2 inward, float depth, float wallH)
         {
             var mid = (l + r) * 0.5f; var along = (r - l).normalized; float w = (r - l).magnitude;
             var gm = c.props.Get(mid, (int)CM.Metal);
@@ -667,10 +991,47 @@ namespace DontSayHello.EditorTools.City
             var cm2 = c.props.Get(mid, (int)CM.Wood);   // a broken crate
             var cp = mid + along * (rng.NextDouble() < 0.5 ? -0.4f : 0.4f) - inward * 1.6f;
             Prism(cm2, cp, 0.32f, 4, Slab, Slab + 0.45f);
+            // a small lamp box over the gate (silhouette against the back wall)
+            Vector2 bulb = mid - inward * 0.18f;
+            AlleyBox(gm, bulb, along, inward, 0.18f, 0.12f, Slab + 2.55f, Slab + 2.75f);
+            // clutter leading in from the mouth, against the walls (a clear walk line >= 1.6 m stays down the middle):
+            // wheelie bin + 2-3 crates on one side ~40% in, a pallet leaning on the other wall near the mouth, a drainpipe
+            float side = rng.NextDouble() < 0.5 ? -1f : 1f;
+            float wallOff = w * 0.5f - 0.05f;   // the side walls, measured from the centre line
+            Vector2 At(float fromMouth, float s, float offWall) => mid - inward * (depth - fromMouth) + along * s * (wallOff - offWall);
+            {
+                var bp = At(depth * 0.4f, side, 0.4f);
+                AlleyBox(dm, bp, along, inward, 0.35f, 0.3f, Slab, Slab + 1.05f);
+                int crates = rng.NextDouble() < 0.5 ? 2 : 3;
+                var cb = At(depth * 0.4f + 1.0f, side, 0.33f);
+                for (int k = 0; k < crates; k++)
+                {
+                    float y = Slab + k * 0.5f, jig = k % 2 == 0 ? 0f : 0.06f;
+                    AlleyBox(cm2, cb + inward * jig, along, inward, 0.3f, 0.3f, y, y + 0.48f);
+                }
+            }
+            {
+                // pallet: 1.1 m wide, leaning from 0.45 m off the wall up to the wall at 1.2 m
+                Vector2 foot = At(Mathf.Min(1.4f, depth * 0.25f), -side, 0.45f), top = At(Mathf.Min(1.4f, depth * 0.25f), -side, 0.08f);
+                Beam(cm2, new Vector3(foot.x, Slab, foot.y), new Vector3(top.x, Slab + 1.2f, top.y), 0.55f, 0.06f);
+            }
+            {
+                Vector2 pipe = At(Mathf.Min(0.6f, depth * 0.15f), -side, 0.1f);
+                Prism(gm, pipe, 0.06f, 6, Slab, Mathf.Max(Slab + 3f, wallH - 0.3f));
+            }
             Spawn(c, SpawnSpot.AlleyMouth, mid - inward * 1.2f, inward * -1f, 0.5f);   // deep inside, facing the mouth
+            return side;
         }
 
         /// Closest point on the outline of a convex polygon (keeps the order of the outer ring's corners).
+        /// An upright box (walls + lid), axes along / inward, half sizes ha / hi.
+        static void AlleyBox(MeshData m, Vector2 p, Vector2 along, Vector2 inward, float ha, float hi, float y0, float y1)
+        {
+            var bx = CCW(new List<Vector2> { p - along * ha - inward * hi, p + along * ha - inward * hi, p + along * ha + inward * hi, p - along * ha + inward * hi });
+            for (int i = 0; i < 4; i++) m.Wall(bx[i], bx[(i + 1) % 4], y0, y1, 1f, null, 0f, 1f, 1f);
+            m.Flat(bx, y1, 1f);
+        }
+
         public static Vector2 ClosestOnPoly(List<Vector2> poly, Vector2 p)
         {
             Vector2 best = poly[0]; float bd = float.MaxValue;
@@ -755,6 +1116,7 @@ namespace DontSayHello.EditorTools.City
             float len = (b.f1 - b.f0).magnitude;
             var d = (b.f1 - b.f0) / Mathf.Max(len, 1e-4f);
             float tw = FitTile(len, 3f, b.door);   // whole windows corner to corner; the door sits in the middle tile
+            c.windowWalls.Add((b.f0, b.f1, tw, st, b.h));
 
             if (b.door)
             {
@@ -789,6 +1151,7 @@ namespace DontSayHello.EditorTools.City
             if ((b.b0 - b.b1).sqrMagnitude > 1e-4f && (b.b0 - b.f0).sqrMagnitude > 1e-4f) foot.Add(b.b0);
             if (foot.Count >= 3)
             {
+                c.footprints.Add(foot.ToArray());
                 if (prof.vienna) GruenderzeitTop(c, b, foot, st);
                 else c.M(mid, CM.Roof).Flat(CCW(foot), b.h, 4f);
             }
@@ -811,6 +1174,7 @@ namespace DontSayHello.EditorTools.City
                 u += (b - a).magnitude;
             }
             c.M(mid, CM.Roof).FlatConcave(w, h, 4f);
+            c.footprints.Add(w.ToArray());
             c.buildings++;
         }
 
@@ -835,6 +1199,49 @@ namespace DontSayHello.EditorTools.City
         public static void Spawn(CityCtx c, SpawnSpot kind, Vector2 pos, Vector2 forward, float depth)
         {
             c.spawns.Add((kind, pos, forward.normalized, depth));
+        }
+
+        /// Both ends of every bridge: a spot on the nearest pavement, beside the approach.
+        static void BridgeEndSpawns(CityCtx c)
+        {
+            foreach (var bs in c.bridgeSegs)
+            {
+                var bd = (bs.b - bs.a).normalized;
+                foreach (var (end, away) in new[] { (bs.a, -bd), (bs.b, bd) })
+                {
+                    var side = new Vector2(-away.y, away.x) * (c.rng.NextDouble() < 0.5 ? 1f : -1f);
+                    Vector2 want = end + away * 4f + side * 6f;
+                    BlockGeo best = null; float bd2 = 10f; Vector2 on = default;
+                    foreach (var g in c.blocks)
+                    {
+                        if (g.p0 == null || g.p0.Count < 3) continue;
+                        var q = ClosestOnPoly(g.p0, want); float dd = (q - want).magnitude;
+                        if (dd < bd2) { bd2 = dd; best = g; on = q; }
+                    }
+                    if (best == null) continue;
+                    var inward = (Poly.Centroid(best.p0) - on).normalized;
+                    Spawn(c, SpawnSpot.Corner, on + inward * 1.2f, -inward, 2f);
+                }
+            }
+        }
+
+        /// Drop spawn points that would stand in a lamp's light, on the road, in the water or outside the town.
+        static void FilterSpawns(CityCtx c)
+        {
+            const float lampPool = 4f;
+            var keep = new List<(SpawnSpot, Vector2, Vector2, float)>();
+            foreach (var s in c.spawns)
+            {
+                bool lit = c.LampIndex().Any(s.Item2, lampPool);
+                if (lit) { c.spawnsLit++; continue; }
+                if (!InTown(c, s.Item2, 0f) || c.d.At(c.Px(s.Item2)) == CityClass.Water) { c.spawnsOut++; continue; }
+                bool onPavement = s.Item1 != SpawnSpot.Corner;   // alley / doorway / arch spots sit against walls; corners can poke into the road
+                if (!onPavement) foreach (var g in c.BlocksNear(s.Item2))
+                    if (g.p0 != null && g.p0.Count >= 3 && Poly.InPolygon(g.p0, s.Item2)) { onPavement = true; break; }
+                if (!onPavement) { c.spawnsRoad++; continue; }
+                keep.Add(s);
+            }
+            c.spawns.Clear(); c.spawns.AddRange(keep);
         }
 
         // ------------------------------------------------------------------ town wall
@@ -1164,6 +1571,7 @@ namespace DontSayHello.EditorTools.City
             // fence, gate gap in the middle of the longest side
             var fence = Poly.InsetConvex(p1, 0.3f);
             var gates = new List<Vector2>();
+            var gateClear = new List<(Vector2 p, float r)>();   // this park's own gateways (benches keep off them)
             if (fence.Count >= 3)
             {
                 int gate = 0; float gl = 0f;
@@ -1185,7 +1593,9 @@ namespace DontSayHello.EditorTools.City
                         Prism(mm, g1, 0.07f, 4, y0, y0 + 1.25f);
                         gates.Add((a + b) * 0.5f);
                         var gout = Outward(a, b);
-                        for (float t = -6f; t <= 4f; t += 1.5f) c.keepClear.Add(((a + b) * 0.5f + gout * t, 2.2f));
+                        // spawn point: just inside the fence beside the gate post, stepping into the gateway
+                        Spawn(c, SpawnSpot.Corner, (a + b) * 0.5f - gout * 1.2f + d * (c.rng.NextDouble() < 0.5 ? 2.4f : -2.4f), gout, 1.5f);
+                        for (float t = -6f; t <= 4f; t += 1.5f) { c.keepClear.Add(((a + b) * 0.5f + gout * t, 2.2f)); gateClear.Add(((a + b) * 0.5f + gout * t, 2.2f)); }
                     }
                     else m.Wall(a, b, y0, y0 + 1.1f, 2f, null, 0f, 1f, 1.1f);
                     Prism(mm, a, 0.06f, 4, y0, y0 + 1.2f);
@@ -1229,6 +1639,62 @@ namespace DontSayHello.EditorTools.City
                     if (Free(q, r)) return q;
                 }
                 return new Vector2(float.NaN, float.NaN);
+            }
+            // benches beside the walks (before the trees and bushes, which then keep off them): along every gravel path,
+            // alternating sides, facing it, set back so the path stays fully walkable; round the middle square between
+            // the paths; in small parks one beside the gate walkway. Never on a path, a gateway or the square.
+            var benchAt = new List<Vector2>();
+            bool BenchFree(Vector2 bp)
+            {
+                if (!Poly.InConvex(inner, bp)) return false;
+                foreach (var q in benchAt) if ((q - bp).sqrMagnitude < 2.6f * 2.6f) return false;
+                foreach (var kc in gateClear) if ((kc.p - bp).sqrMagnitude < (kc.r + 0.9f) * (kc.r + 0.9f)) return false;
+                return true;
+            }
+            void PlaceBench(Vector2 bp, Vector2 along, Vector2 inw)
+            {
+                benchAt.Add(bp); used.Add((bp, 1.2f)); c.benches.Add(bp);
+                Bench(c.M(bp, CM.Wood), c.M(bp, CM.Metal), bp, along, inw, y0);
+            }
+            if (area > 1500f && gates.Count >= 2)
+            {
+                var angles = new List<float>();
+                foreach (var gp in gates)
+                {
+                    var dir = centre - gp; float len = dir.magnitude; if (len < 3f) continue; dir /= len;
+                    angles.Add(Mathf.Atan2(-dir.y, -dir.x));
+                    var side = new Vector2(-dir.y, dir.x);
+                    int k = 0;
+                    for (float t = 6.5f; t <= len - 5.5f; t += 7f, k++)
+                    {
+                        float sg = (k & 1) == 0 ? 1f : -1f;
+                        var bp = gp + dir * t + side * (sg * 1.75f);
+                        if (BenchFree(bp)) PlaceBench(bp, dir, -side * sg);
+                    }
+                }
+                angles.Sort();
+                for (int i = 0; i < angles.Count; i++)
+                {
+                    float a0 = angles[i], a1 = i + 1 < angles.Count ? angles[i + 1] : angles[0] + Mathf.PI * 2f;
+                    if (a1 - a0 < 1.1f) continue;   // too close between two paths
+                    float am = (a0 + a1) * 0.5f;
+                    var radial = new Vector2(Mathf.Cos(am), Mathf.Sin(am));
+                    var bp = centre + radial * 5.3f;
+                    if (BenchFree(bp)) PlaceBench(bp, new Vector2(-radial.y, radial.x), -radial);
+                }
+            }
+            else if (gates.Count > 0)
+            {
+                var gp = gates[0]; var dir = centre - gp;
+                if (dir.sqrMagnitude > 16f)
+                {
+                    dir.Normalize(); var side = new Vector2(-dir.y, dir.x);
+                    foreach (float sg in new[] { 1f, -1f })
+                    {
+                        var bp = gp + dir * 4f + side * (sg * 2.3f);
+                        if (BenchFree(bp)) { PlaceBench(bp, dir, -side * sg); break; }
+                    }
+                }
             }
             // playground (bigger parks): sand pit + climbing frame
             if (area > 260f)
@@ -1277,8 +1743,7 @@ namespace DontSayHello.EditorTools.City
                 var mid = (a + b) * 0.5f; var inw = -Outward(a, b); var along = (b - a).normalized;
                 var bp = mid + inw * 1.3f;
                 if (!Free(bp, 1f)) { bp = a + (b - a) * 0.22f + inw * 1.3f; if (!Free(bp, 1f)) continue; }
-                used.Add((bp, 1.2f));
-                Bench(c.M(bp, CM.Wood), c.M(bp, CM.Metal), bp, along, inw, y0);
+                PlaceBench(bp, along, inw);
             }
             // a park lamp
             var lp = RandomIn(1.5f);
@@ -1417,7 +1882,8 @@ namespace DontSayHello.EditorTools.City
         static void Face(MeshData m, Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, Vector3 n, float len)
         {
             int i0 = m.Add(p0, n, new Vector2(0, 0)), i1 = m.Add(p1, n, new Vector2(0.3f, 0)), i2 = m.Add(p2, n, new Vector2(0.3f, len)), i3 = m.Add(p3, n, new Vector2(0, len));
-            if (Vector3.Dot(Vector3.Cross(p1 - p0, p2 - p0), n) >= 0f) m.Quad(i0, i1, i2, i3);
+            // winding from the diagonals: right for any planar quad, also when two corners coincide (a triangle as a quad)
+            if (Vector3.Dot(Vector3.Cross(p2 - p0, p3 - p1), n) >= 0f) m.Quad(i0, i1, i2, i3);
             else m.Quad(i0, i3, i2, i1);
         }
     }

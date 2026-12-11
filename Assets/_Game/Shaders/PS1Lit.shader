@@ -1,6 +1,7 @@
 // PS1-style world shader for URP.
 // - Vertex snapping (wobbly polygons) and affine texture mapping (warping textures)
-// - Per-vertex (Gouraud) lighting: main light + additional lights (Forward and Forward+)
+// - Per-vertex (Gouraud) lighting: main light + additional point lights (Forward and Forward+)
+// - Spot lights (car headlights) per pixel, banded into 8 steps with a 4x4 ordered dither so they keep the PS1 look
 // - Linear distance fog driven by PS1Camera globals
 // The PS1 parts are switched off globally by PS1Camera (F1), via _PS1Enabled.
 Shader "DontSayHello/PS1 Lit"
@@ -89,8 +90,29 @@ Shader "DontSayHello/PS1 Lit"
                 noperspective float3 uvAffine : TEXCOORD1; // uv * w, w
                 half3  light      : TEXCOORD2;
                 half4  fog        : TEXCOORD3;
+                float3 positionWS : TEXCOORD4;
+                half3  normalWS   : TEXCOORD5;
                 half4  color      : COLOR;
             };
+
+            // spot lights carry an angle attenuation (z != 0); point lights have (0, 1) there
+            bool IsSpot(int perObjectLightIndex)
+            {
+            #if USE_STRUCTURED_BUFFER_FOR_LIGHT_DATA
+                half4 a = _AdditionalLightsBuffer[perObjectLightIndex].attenuation;
+            #else
+                half4 a = _AdditionalLightsAttenuation[perObjectLightIndex];
+            #endif
+                return a.z != 0.0;
+            }
+            int LoopToLightIndex(uint i)
+            {
+            #if USE_CLUSTER_LIGHT_LOOP
+                return (int)i;
+            #else
+                return GetPerObjectLightIndex(i);
+            #endif
+            }
 
             half3 VertexLighting(float3 positionWS, half3 normalWS, float4 positionCS)
             {
@@ -113,9 +135,38 @@ Shader "DontSayHello/PS1 Lit"
 
                 uint lightCount = GetAdditionalLightsCount();
                 LIGHT_LOOP_BEGIN(lightCount)
-                    Light l = GetAdditionalLight(lightIndex, positionWS);
-                    col += l.color * saturate(dot(normalWS, l.direction)) * l.distanceAttenuation;
+                    if (!IsSpot(LoopToLightIndex(lightIndex)))   // spots: per pixel in frag
+                    {
+                        Light l = GetAdditionalLight(lightIndex, positionWS);
+                        col += l.color * saturate(dot(normalWS, l.direction)) * l.distanceAttenuation;
+                    }
                 LIGHT_LOOP_END
+                return col;
+            }
+
+            static const half Bayer4[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+
+            half3 SpotLighting(float3 positionWS, half3 normalWS, float4 pixelPos)
+            {
+                half3 col = 0;
+                InputData inputData = (InputData)0;
+                inputData.positionWS = positionWS;
+                inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(pixelPos);
+                uint lightCount = GetAdditionalLightsCount();
+                LIGHT_LOOP_BEGIN(lightCount)
+                    if (IsSpot(LoopToLightIndex(lightIndex)))
+                    {
+                        Light l = GetAdditionalLight(lightIndex, positionWS);
+                        col += l.color * saturate(dot(normalWS, l.direction)) * l.distanceAttenuation;
+                    }
+                LIGHT_LOOP_END
+                // PS1 look: 8 bands, ordered dither between them (only while the PS1 look is on)
+                if (_PS1Enabled > 0.5)
+                {
+                    uint2 q = (uint2)pixelPos.xy & 3;
+                    half d = (Bayer4[q.y * 4 + q.x] + 0.5) / 16.0;
+                    col = floor(col * 8.0 + d) / 8.0;
+                }
                 return col;
             }
 
@@ -128,6 +179,8 @@ Shader "DontSayHello/PS1 Lit"
                 float4 positionCS = TransformWorldToHClip(positionWS);
 
                 o.light = _Unlit > 0.5 ? half3(1,1,1) : VertexLighting(positionWS, normalWS, positionCS);
+                o.positionWS = positionWS;
+                o.normalWS = normalWS;
                 o.positionCS = PS1Snap(positionCS);
 
                 float2 uv = TRANSFORM_TEX(v.uv, _BaseMap);
@@ -145,7 +198,9 @@ Shader "DontSayHello/PS1 Lit"
                 float2 uv = lerp(i.uvPersp, uvAff, saturate(_AffineAmount * _PS1AffineStrength * _PS1Enabled));
                 half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, uv) * _BaseColor;
                 if (_AlphaClip > 0.5) clip(tex.a - _Cutoff);
-                half3 col = tex.rgb * i.light + _EmissionColor.rgb;
+                half3 light = i.light;
+                if (_Unlit < 0.5) light += SpotLighting(i.positionWS, normalize(i.normalWS), i.positionCS);
+                half3 col = tex.rgb * light + _EmissionColor.rgb;
                 col = lerp(col, i.fog.rgb, i.fog.a);
                 return half4(col, _MaskAlpha);
             }

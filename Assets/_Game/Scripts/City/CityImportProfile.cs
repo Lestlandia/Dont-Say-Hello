@@ -40,7 +40,7 @@ namespace DontSayHello.EditorTools
         public int floorsMin = 4, floorsMax = 6;
         public float storeyHeight = 3.6f;
         [Range(0f, 1f)] public float alleyChance = 0.45f;
-        public float alleyWidth = 3.2f;
+        public float alleyWidth = 4.6f;
         [Range(0f, 1f)] public float cornerPointChance = 0.3f;
         [Range(0, 3)] public int doorwaysPerBlock = 1;
 

@@ -109,9 +109,10 @@ namespace DontSayHello
             Stop();
             HUD.Log("Echo: you looked back");
             var s = StalkerAI.Instance;
-            if (s != null && !s.Active && Random.value < stalkerChance
-                && NavMesh.SamplePosition(pp + dir * 30f, out var hit, 4f, NavMesh.AllAreas))
-                s.BeginFrozen(hit.position, EncounterType.Glimpse);
+            // GLIMPSE disabled (Alexander, Dec 10): he no longer stands far back in the fog when you look back
+            // if (s != null && !s.Active && Random.value < stalkerChance
+            //     && NavMesh.SamplePosition(pp + dir * 30f, out var hit, 4f, NavMesh.AllAreas))
+            //     s.BeginFrozen(hit.position, EncounterType.Glimpse);
         }
 
         void PlayStep(NoiseEmitter em)

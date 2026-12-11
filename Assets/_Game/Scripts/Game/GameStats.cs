@@ -6,9 +6,11 @@ namespace DontSayHello
     public static class GameStats
     {
         public static float startTime, distance;
-        public static int cigarettes, chases, sightings, found;
+        public static int cigarettes, chases, sightings, found, blackouts, drinks;   // drinks = Crimson Stag cans drunk
+        /// Shown on the game over screen ("Stabbed", "Hit by a car").
+        public static string causeOfDeath = "";
 
-        public static void Reset() { startTime = Time.time; distance = 0f; cigarettes = 0; chases = 0; sightings = 0; found = 0; }
+        public static void Reset() { startTime = Time.time; distance = 0f; cigarettes = 0; chases = 0; sightings = 0; found = 0; blackouts = 0; drinks = 0; causeOfDeath = ""; }
         public static float Survived => Time.time - startTime;
     }
 

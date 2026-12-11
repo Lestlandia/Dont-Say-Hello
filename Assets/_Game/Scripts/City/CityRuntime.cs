@@ -34,6 +34,7 @@ namespace DontSayHello
         /// Shown on the loading screen when a typed seed gives a town that failed the checks.
         public static string SeedWarning { get; private set; }
         GameObject encounterObj;
+        PhoneMap phoneMap;
 
         [Header("Gameplay objects (inactive until the town is built)")]
         public GameObject gameRoot;
@@ -43,26 +44,60 @@ namespace DontSayHello
 
         [Header("Materials (filled by the scene builder)")]
         public Material[] cityMats;
+        bool groundMatsReady;
+
+        /// The scene still points at the old test-scene ground materials (asphalt tiled 4x5, sidewalk 3x10: stretched,
+        /// and full affine warp). The meshes now carry world planar UVs (CityGroundUV), so give the street surfaces
+        /// runtime copies with square tiling and only a trace of affine warp. Assets on disk stay untouched.
+        public const float GroundAffine = 0.1f;
+        void PrepareGroundMats()
+        {
+            if (groundMatsReady || cityMats == null) return;
+            groundMatsReady = true;
+            cityMats = StreetMats(cityMats);
+        }
+        /// Copy of the town materials with the street surfaces prepared as above (the main menu backdrop uses it too).
+        public static Material[] StreetMats(Material[] src)
+        {
+            var mats = (Material[])src.Clone();
+            foreach (var cm in new[] { CM.Asphalt, CM.Sidewalk, CM.Ground, CM.Curb })
+            {
+                int i = (int)cm;
+                if (i >= mats.Length || mats[i] == null) continue;
+                var m = new Material(mats[i]) { name = mats[i].name + " (street)" };
+                float tiling = cm == CM.Curb ? 1f : CityMesher.GroundTexTiling;
+                if (m.HasProperty("_BaseMap")) m.SetTextureScale("_BaseMap", new Vector2(tiling, tiling));
+                // curb: v = y / CurbTexHeight; shift so the texture's top row sits on the curb top (y = Slab)
+                if (cm == CM.Curb && m.HasProperty("_BaseMap")) m.SetTextureOffset("_BaseMap", new Vector2(0f, 1f - Slab / CityMesher.CurbTexHeight));
+                if (m.HasProperty("_AffineAmount")) m.SetFloat("_AffineAmount", GroundAffine);
+                // the approved granite is darker than the old curb noise: the old 0.56 tint turned the curb face black
+                if (cm == CM.Curb && m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", new Color(0.92f, 0.92f, 0.94f));
+                mats[i] = m;
+            }
+            return mats;
+        }
         public Material metal, lampHead, signBoard, safeDoor;
 
         [Tooltip("Town build settings; empty = defaults.")]
         public CityImportProfile profile;
 
         string status = "Generating the city";
+        static bool shadersWarm;
+        /// 0..1 while the town loads (shown by the loading screen's bar).
+        public float LoadProgress;
         bool loading = true;
         Camera loadCam;
         Texture2D black;
         GUIStyle style;
 
         static readonly bool[] Collides = { true, true, true, true, true, true, true, false, true, false, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false, false };
-        static bool DoesCollide(int mi) => mi >= 0 && mi < Collides.Length && Collides[mi];
+        public static bool DoesCollide(int mi) => mi >= 0 && mi < Collides.Length && Collides[mi];
         static Quaternion SafeLook(Vector3 v) => v.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(v) : Quaternion.identity;
 
         void Awake()
         {
             if (gameRoot != null) gameRoot.SetActive(false);
-            MusicDirector.SetEscaped(false);   // a new run starts with the pre-chase music
-            MusicDirector.Forced = null;
+            RunState.Reset();   // nothing from the last run (first sighting, music, blackout timers, stats...)
             seedTyped = NextSeed.HasValue;
             if (!seedTyped) SeedText = null;
             CurrentSeed = NextSeed ?? new System.Random().Next(1, 1000000);
@@ -72,7 +107,6 @@ namespace DontSayHello
             loadCam = cg.AddComponent<Camera>();
             cg.AddComponent<AudioListener>();
             loadCam.clearFlags = CameraClearFlags.SolidColor; loadCam.backgroundColor = Color.black; loadCam.cullingMask = 0;
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
             DevConsole.Register("seed", "Print the seed of this town", a => DevConsole.Print($"Seed {SeedLabel} ({Size}), built in {LastGenerationSeconds:0.0} s"));
             DevConsole.Register("packs [tp]", "List the cigarette packs on the ground; 'packs tp' takes you to the nearest", a =>
             {
@@ -87,12 +121,14 @@ namespace DontSayHello
                     if (cc != null) cc.enabled = true;
                 }
             });
+            CrimsonStag.RegisterCommands();
             DevConsole.Register("regen [seed|random] [small|medium|big|giant|gargantuan]", "Build a new town (random or given seed, optional size)", a =>
             {
                 NextSeed = a.Length > 0 && int.TryParse(a[0], out int s) ? s : (int?)null;
                 SeedText = null;
                 if (a.Length > 0 && NextSeed == null && a[0] != "random" && a[0] != "-" && System.Enum.TryParse<MapSize>(a[0], true, out var s0)) Size = s0;
                 if (a.Length > 1 && System.Enum.TryParse<MapSize>(a[1], true, out var sz)) Size = sz;
+                DevConsole.Close();
                 Time.timeScale = 1f;
                 var sc = SceneManager.GetActiveScene();
 #if UNITY_EDITOR
@@ -101,13 +137,13 @@ namespace DontSayHello
                 SceneManager.LoadScene(sc.buildIndex);
 #endif
             });
-#endif
         }
 
         IEnumerator Start()
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             SeedWarning = null;
+            CityStreamer streamer = null;
             CityData d = null; CityMesher.CityCtx c = null; float tAttempt = 0f, tGen = 0f, tNav = 0f, tReady = 0f; int verts = 0, blocked = 0; string walkNote = "";
             for (int attempt = 0; ; attempt++)
             {
@@ -117,52 +153,108 @@ namespace DontSayHello
             prof.seed = CurrentSeed;
             var prm = prof.ToBuildParams();
             int seed = CurrentSeed; var size = Size;
-            d = null; c = null; System.Exception err = null;
+            d = null; c = null; System.Exception err = null; bool streaming = false;
+            LoadProgress = 0.02f;
             yield return null;   // show the loading screen first
+            CityMesher.PreloadStreetNames();   // Resources only load on the main thread; the plan below runs on a worker
             var task = Task.Run(() =>
             {
                 try
                 {
                     var plan = CitySeedPlan.Make(seed, (int)size);
+                    LoadProgress = 0.15f;
                     d = CitySeedPlan.Analyse(plan);
+                    LoadProgress = 0.3f;
                     if (d.start.x >= 0) prm.avoidPoint = (d.start - new Vector2(d.crop.xMin, d.crop.yMin)) * d.mpp;
-                    c = CityMesher.Generate(d, prm);
+                    // the town-wide data only; the geometry is streamed in regions around the player (CityStreamer).
+                    // Traced maps with a raster river can't be cut into regions: those are built whole as before.
+                    c = CityMesher.Plan(d, prm);
+                    streaming = CityMesher.CanStream(c);
+                    if (!streaming) c = CityMesher.Generate(d, prm);
                 }
                 catch (System.Exception e) { err = e; }
             });
-            while (!task.IsCompleted) yield return null;
+            while (!task.IsCompleted) { if (LoadProgress < 0.38f && LoadProgress >= 0.3f) LoadProgress = Mathf.Min(0.38f, LoadProgress + Time.unscaledDeltaTime * 0.02f); yield return null; }
+            LoadProgress = 0.4f;
             if (err != null) { Debug.LogException(err); status = "Could not build the city (see log). Seed " + seed; yield break; }
             foreach (var l in d.log) Debug.Log("[City] " + l);
             tGen = (float)sw.Elapsed.TotalSeconds;
 
-            status = "Building the streets";
-            yield return null;
             var root = new GameObject($"City (seed {seed})").transform;
-            var chunkRoot = new GameObject("Chunks").transform; chunkRoot.SetParent(root, false);
-            verts = 0;
-            foreach (var r in WriteChunks(c.chunks, chunkRoot, "")) { verts += r; if (sw.ElapsedMilliseconds % 4 == 0) yield return null; }
-            var propRoot = new GameObject("Street Props (hidden on low quality)").transform; propRoot.SetParent(root, false);
-            propRoot.gameObject.AddComponent<QualityDetail>();
-            foreach (var r in WriteChunks(c.props, propRoot, "props_")) verts += r;
-            if (prm.vienna && cityMats != null && cityMats.Length > (int)CM.Water) root.gameObject.AddComponent<WaterFlow>().water = cityMats[(int)CM.Water];
-            yield return null;
+            PrepareGroundMats();
+            bool valid; string why;
+            if (streaming)
+            {
+                // a town that fails the plan checks (start/office) is rerolled before anything is built
+                valid = CityMesher.Validate(c, out why);
+                if (!valid && !seedTyped && attempt < 6)
+                {
+                    Debug.LogWarning($"[City] Seed {seed} rejected, trying another: {why}");
+                    Destroy(root.gameObject);
+                    CurrentSeed = new System.Random(seed * 7 + attempt + System.Environment.TickCount).Next(1, 1000000);
+                    yield return null;
+                    continue;
+                }
+                status = "Building the streets";
+                yield return null;
+                streamer = gameObject.AddComponent<CityStreamer>();
+                streamer.Init(c, this, root, NavSettings());
+                streamer.target = player;
+                BuildObjects(c, d, root, prof, streamer);
+                Graffiti.Prewarm();   // every piece's texture now, not the first time one comes into view mid-game
+                if (prm.vienna && cityMats != null && cityMats.Length > (int)CM.Water) root.gameObject.AddComponent<WaterFlow>().water = cityMats[(int)CM.Water];
+                LastGenerationSeconds = (float)sw.Elapsed.TotalSeconds;
+                // everything the camera can see from the start (86 m far clip + a margin), then the NavMesh around it
+                var startW = c.W(d.start.x >= 0 ? d.start : new Vector2(d.crop.center.x, d.crop.center.y));
+                float tb = (float)sw.Elapsed.TotalSeconds;
+                yield return streamer.InitialLoad(startW, 150f, p => { LoadProgress = 0.4f + 0.6f * p; status = p < 0.85f ? "Building the streets" : "Finding the way"; });
+                tNav = streamer.LastNavSeconds;
+                verts = (int)streamer.LoadedVertices;
+                // compile every shader variant now, under the loading screen: on OpenGL a variant is otherwise compiled the
+                // first time something new is drawn (new lamps, signs, the car...), a 100-400 ms freeze in the middle of play
+                if (!shadersWarm)
+                {
+                    shadersWarm = true; status = "Finding the way";
+                    var ws = System.Diagnostics.Stopwatch.StartNew();
+                    Shader.WarmupAllShaders();
+                    Debug.Log($"[City] shader warm-up {ws.ElapsedMilliseconds} ms");
+                }
+                tReady = (float)sw.Elapsed.TotalSeconds;
+                // bridges and park gates inside the loaded area must be walkable (the rest is built later, on the way)
+                blocked = WalkCheck(c, out walkNote, streamer.NavRect);
+                Debug.Log($"[City] Streaming: {streamer.LoadedRegions} regions around the start in {tReady - tb:0.0} s (NavMesh {tNav:0.0} s), "
+                    + $"{verts / 1000}k vertices; seams: {streamer.TJunctionsLeft} T-junctions left, street holes {streamer.StreetHoles}/{streamer.StreetSamples}");
+            }
+            else
+            {
+                status = "Building the streets";
+                yield return null;
+                var chunkRoot = new GameObject("Chunks").transform; chunkRoot.SetParent(root, false);
+                verts = 0;
+                foreach (var r in WriteChunks(c.chunks, chunkRoot, "")) { verts += r; if (sw.ElapsedMilliseconds % 4 == 0) yield return null; }
+                var propRoot = new GameObject("Street Props (hidden on low quality)").transform; propRoot.SetParent(root, false);
+                propRoot.gameObject.AddComponent<QualityDetail>();
+                foreach (var r in WriteChunks(c.props, propRoot, "props_")) verts += r;
+                if (prm.vienna && cityMats != null && cityMats.Length > (int)CM.Water) root.gameObject.AddComponent<WaterFlow>().water = cityMats[(int)CM.Water];
+                yield return null;
 
-            status = "Lighting the lamps";
-            yield return null;
-            BuildObjects(c, d, root, prof);
-            StaticBatchingUtility.Combine(chunkRoot.gameObject);
-            LastGenerationSeconds = (float)sw.Elapsed.TotalSeconds;
+                status = "Lighting the lamps";
+                yield return null;
+                BuildObjects(c, d, root, prof, null);
+                StaticBatchingUtility.Combine(chunkRoot.gameObject);
+                LastGenerationSeconds = (float)sw.Elapsed.TotalSeconds;
 
-            // checks: start/office sane, every bridge and park gate walkable (NavMesh baked now, not after the key press)
-            status = "Finding the way";
-            yield return null;
-            Physics.SyncTransforms();
-            float tb = (float)sw.Elapsed.TotalSeconds;
-            if (baker != null) baker.Bake();
-            tNav = (float)sw.Elapsed.TotalSeconds - tb;
-            tReady = (float)sw.Elapsed.TotalSeconds;
-            bool valid = CityMesher.Validate(c, out string why);
-            blocked = WalkCheck(c, out walkNote);
+                // checks: start/office sane, every bridge and park gate walkable (NavMesh baked now, not after the key press)
+                status = "Finding the way";
+                yield return null;
+                Physics.SyncTransforms();
+                float tb = (float)sw.Elapsed.TotalSeconds;
+                if (baker != null) baker.Bake();
+                tNav = (float)sw.Elapsed.TotalSeconds - tb;
+                tReady = (float)sw.Elapsed.TotalSeconds;
+                valid = CityMesher.Validate(c, out why);
+                blocked = WalkCheck(c, out walkNote);
+            }
             if (valid && blocked == 0) break;
             string fail = valid ? walkNote : why;
             if (seedTyped || attempt >= 6)
@@ -174,6 +266,7 @@ namespace DontSayHello
             Debug.LogWarning($"[City] Seed {seed} rejected, trying another: {fail}");
             status = "Generating the city";
             Destroy(root.gameObject);
+            if (streamer != null) { Destroy(streamer); streamer = null; }
             if (encounterObj != null) Destroy(encounterObj);
             CurrentSeed = new System.Random(seed * 7 + attempt + System.Environment.TickCount).Next(1, 1000000);
             yield return null;
@@ -190,15 +283,24 @@ namespace DontSayHello
             }
             status = "Starting";
             yield return null;
+            // streamed town: the streamer owns the NavMesh (the baker would bake the whole scene when it wakes up)
+            if (streamer != null && baker != null) { DestroyImmediate(baker); baker = null; }
+            if (phoneMap != null) phoneMap.Prepare();   // street graph + building buckets under the loading screen, not in the first frames of play
             gameRoot.SetActive(true);   // NavMesh bake, player, stalker, HUD
+            if (PlayerController.Instance != null) { var pc = PlayerController.Instance; pc.Teleport(pc.transform.position, pc.transform.rotation); }   // safe start spot: never half inside a wall
             LampVisuals.AttachAll();                         // lamps were made after the scene loaded
             GameQuality.Apply(GameQuality.Current, false);   // PS1 camera, snow and lamp count exist only now
-            GameStats.Reset();
+            GameStats.Reset();   // again: startTime = now, after the town was built
+            Difficulty.Apply();
             var session = gameObject.AddComponent<GameSession>();
             session.player = player; session.stalker = stalker;
+            gameObject.AddComponent<RareEvents>();
+            gameObject.AddComponent<CarEvent>();
+            gameObject.AddComponent<Blackout>();
             LastCity = c;
             if (blocked > 0) Debug.LogWarning("[City] Walk check: " + walkNote); else Debug.Log("[City] Walk check: " + walkNote);
             float total = tReady;
+            LoadProgress = 1f;
             Debug.Log($"[City] Seed {CurrentSeed} ({Size}): generated in {tGen - tAttempt:0.0} s, built in {LastGenerationSeconds - tGen:0.0} s, NavMesh {tNav:0.0} s, ready after {total:0.0} s (incl. rerolls). "
                 + $"{c.blocks.Count} blocks, {c.buildings} buildings, {c.lamps.Count} lamps, {d.bridges.Count} bridges, {verts / 1000}k vertices, size {c.size.x:0} x {c.size.y:0} m.");
             LastGenerationSeconds = total;
@@ -235,7 +337,9 @@ namespace DontSayHello
             }
         }
 
-        void BuildObjects(CityMesher.CityCtx c, CityData d, Transform root, CityImportProfile prof)
+        /// streamer != null: the town streams; lamps, labels, signs and kiosk lights come with their region, and the
+        /// spawn points (all made here) are switched on by the streamer once their region is loaded and on the NavMesh.
+        void BuildObjects(CityMesher.CityCtx c, CityData d, Transform root, CityImportProfile prof, CityStreamer streamer)
         {
             var spawnRoot = Group("Stalker Spawn Points", root);
             foreach (var sp in c.spawns)
@@ -246,25 +350,29 @@ namespace DontSayHello
                 var p = go.AddComponent<StalkerSpawnPoint>();
                 p.kind = (SpawnKind)(int)sp.kind;
                 p.depth = sp.depth;
+                p.stalkerAlley = c.stalkerAlleyMouths.Contains(sp.pos);
+                if (streamer != null) streamer.RegisterSpawn(p);
             }
             var lampRoot = Group("Street Lamps", root);
-            foreach (var l in c.lamps) Lamp(lampRoot, l.pos, l.yaw);
+            if (streamer == null) foreach (var l in c.lamps) Lamp(lampRoot, l.pos, l.yaw);
             var packRoot = Group("Cigarette packs", root);
             for (int i = 0; i < c.packs.Count; i++)
                 LoosePack.Create(new Vector3(c.packs[i].pos.x, CityMesher.Slab + 0.01f, c.packs[i].pos.y), c.packs[i].yaw, c.packs[i].count, i, packRoot);
+            for (int i = 0; i < c.benchPacks.Count; i++)   // one on a bench in every U court
+                LoosePack.Create(c.benchPacks[i].pos, c.benchPacks[i].yaw, c.benchPacks[i].count, c.packs.Count + i, packRoot, true);
+            var drinkRoot = Group("Crimson Stag cans", root);
+            foreach (var dk in c.drinks) CrimsonStag.Create(dk.pos, dk.yaw, drinkRoot);   // in 40% of the stalker alleys
             foreach (var m in c.machines)
                 CigaretteMachine.Create(new Vector3(m.pos.x, CityMesher.Slab, m.pos.y), SafeLook(new Vector3(m.outward.x, 0f, m.outward.y)), root);
 
             var labelRoot = Group("Signs and labels", root);
-            foreach (var lb in c.labels) Label(labelRoot, lb.text, lb.pos, lb.yaw, lb.lineHeight);
-            foreach (var sg in c.signs)
+            if (streamer == null)
             {
-                var sgo = Group($"Street sign {sg.text}", labelRoot);
-                sgo.SetPositionAndRotation(sg.pos, Quaternion.Euler(0f, sg.yaw, 0f));
-                Box("Plate", sgo, new Vector3(0f, 0f, 0.02f), new Vector3(Mathf.Max(1.2f, sg.text.Length * 0.11f), 0.3f, 0.03f), signBoard, false, true);
-                Label(sgo, sg.text, sg.pos + sgo.forward * -0.01f, sg.yaw, 0.16f);
+                foreach (var lb in c.labels) Label(labelRoot, lb.text, lb.pos, lb.yaw, lb.lineHeight);
+                foreach (var sg in c.signs) MakeSign(labelRoot, sg.pos, sg.yaw, sg.text);
+                foreach (var li in c.lights) MakeKioskLight(labelRoot, li.pos, li.intensity, li.range);
+                foreach (var gf in c.graffiti) Graffiti.Create(labelRoot, gf.pos, gf.yaw, gf.pick);
             }
-            foreach (var li in c.lights) PointLight(labelRoot, "Kiosk light", li.pos, new Color(1f, 0.85f, 0.6f), li.intensity, li.range);
 
             // invisible walls: town wall (you never leave), river edges (you never enter the water), map edge
             var barrierRoot = Group("Barriers (invisible)", root);
@@ -291,7 +399,8 @@ namespace DontSayHello
                     Barrier(ws.a + wd * (wl * q / pieces - 0.5f), ws.a + wd * (wl * (q + 1) / pieces + 0.5f), vw, -10f, 40f);
             }
 #if UNITY_EDITOR
-            // check: a player-sized capsule pushed across the viaduct every 2 m must always hit something
+            // check: a player-sized capsule pushed across the viaduct every 2 m must always hit something (whole town built only)
+            if (streamer == null)
             {
                 Physics.SyncTransforms();
                 int tests = 0, leaks = 0;
@@ -338,12 +447,14 @@ namespace DontSayHello
                 Debug.Log($"[City] First encounter at {c.encounterPos} ({c.encounterNote})");
             }
             else Debug.LogWarning($"[City] No first encounter placed: {c.encounterNote}");
+            if (streamer == null) Debug.Log("[City] " + c.seamReport);
             { int off = 0; foreach (var l in c.lamps) if (!CityMesher.OnSlab(c, new Vector2(l.pos.x, l.pos.z))) off++;
               if (off > 0) Debug.LogWarning($"[City] {off} lamp posts are not on a sidewalk."); }
             if (!string.IsNullOrEmpty(c.normalReport)) Debug.LogWarning("[City] Inward-facing triangles per material: " + c.normalReport);
 
             // phone map: streets reachable from the start (no water except bridges, not inside buildings, inside the town) + park paths
             var map = player != null ? player.GetComponentInChildren<PhoneMap>(true) : null;
+            phoneMap = map;
             if (map != null)
             {
                 var streets = new List<Vector4>();
@@ -355,6 +466,7 @@ namespace DontSayHello
                     if (q < sbest) { sbest = q; startComp = comp[i]; }
                 }
                 var names = new List<string>();
+                var maybe = new List<Vector4>();   // cut by the water / building-line test: the phone keeps them if the NavMesh says they're walkable
                 for (int ei = 0; ei < d.roads.edges.Count; ei++)
                 {
                     var e = d.roads.edges[ei];
@@ -363,8 +475,9 @@ namespace DontSayHello
                     for (int i = 1; i < e.pts.Count; i++)
                     {
                         Vector2 a = c.W(e.pts[i - 1]), b = c.W(e.pts[i]), mid = (a + b) * 0.5f;
-                        if ((!e.bridge && d.At(c.Px(mid)) == CityClass.Water) || CityMesher.InsideBuildingLine(c, mid) || !CityMesher.InTown(c, mid, -3f)) continue;
-                        streets.Add(new Vector4(a.x, a.y, b.x, b.y)); names.Add(e.bridge ? "Brücke" : nm);
+                        if (!CityMesher.InTown(c, mid, -3f)) continue;
+                        if ((!e.bridge && d.At(c.Px(mid)) == CityClass.Water) || CityMesher.InsideBuildingLine(c, mid)) { maybe.Add(new Vector4(a.x, a.y, b.x, b.y)); continue; }
+                        streets.Add(new Vector4(a.x, a.y, b.x, b.y)); names.Add(e.bridge ? "Bridge" : nm);
                     }
                 }
                 foreach (var pp in c.parkPaths)
@@ -386,19 +499,23 @@ namespace DontSayHello
                 }
                 map.player = player;
                 map.streets = streets.ToArray();
+                map.buildings = c.footprints.ToArray();   // the real building outlines (no more made-up block pattern)
                 map.streetNames = names.ToArray();
+                map.maybeStreets = maybe.ToArray();
                 map.destination = safe;
             }
         }
 
         /// Every bridge and every park gate must be walkable: a NavMesh path from street to street across each,
         /// and nothing solid across the way at knee height. Returns how many are blocked.
-        public static int WalkCheck(CityCtx c, out string note)
+        /// only: check just the crossings with both ends inside this area (streamed town: the part with a NavMesh).
+        public static int WalkCheck(CityCtx c, out string note, Rect? only = null)
         {
             int bad = 0, n = 0; var sb = new System.Text.StringBuilder();
             var path = new UnityEngine.AI.NavMeshPath();
             bool Walk(Vector2 a, Vector2 b, string what)
             {
+                if (only.HasValue && (!only.Value.Contains(a) || !only.Value.Contains(b))) return true;
                 n++;
                 Vector3 A = new Vector3(a.x, 0.3f, a.y), B = new Vector3(b.x, 0.3f, b.y);
                 bool ok = UnityEngine.AI.NavMesh.SamplePosition(A, out var ha, 2f, ~0) && UnityEngine.AI.NavMesh.SamplePosition(B, out var hb, 2f, ~0)
@@ -501,7 +618,7 @@ namespace DontSayHello
 
         static readonly Color Sodium = new Color(1f, 0.6f, 0.25f);
 
-        void Lamp(Transform parent, Vector3 basePos, float yaw)
+        Transform Lamp(Transform parent, Vector3 basePos, float yaw)
         {
             var g = Group("Sodium Lamp", parent);
             g.SetPositionAndRotation(basePos, Quaternion.Euler(0f, yaw, 0f));
@@ -525,6 +642,38 @@ namespace DontSayHello
             var sc = zone.AddComponent<SphereCollider>();
             sc.isTrigger = true; sc.radius = 3.5f;
             zone.AddComponent<LightZone>().ratePerSecond = 1.5f;
+            return g;
+        }
+
+        // ---- used by CityStreamer for the objects of a region
+        public Material MaterialFor(int mi) => cityMats != null && mi < cityMats.Length ? cityMats[mi] : null;
+        public void MakeLamp(Transform parent, Vector3 basePos, float yaw, bool visuals)
+        {
+            var g = Lamp(parent, basePos, yaw);
+            if (visuals) g.gameObject.AddComponent<LampVisuals>().lampLight = g.GetComponentInChildren<Light>(true);
+        }
+        public void MakeLabel(Transform parent, string text, Vector3 pos, float yaw, float lineHeight) => Label(parent, text, pos, yaw, lineHeight);
+        public void MakeSign(Transform parent, Vector3 pos, float yaw, string text)
+        {
+            var sgo = Group($"Street sign {text}", parent);
+            sgo.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f));
+            Box("Plate", sgo, new Vector3(0f, 0f, 0.02f), new Vector3(Mathf.Max(1.2f, text.Length * 0.11f), 0.3f, 0.03f), signBoard, false, true);
+            Label(sgo, text, pos + sgo.forward * -0.01f, yaw, 0.16f);
+        }
+        public void MakeKioskLight(Transform parent, Vector3 pos, float intensity, float range) => PointLight(parent, "Kiosk light", pos, new Color(1f, 0.85f, 0.6f), intensity, range);
+
+        /// The agent settings of the scene's NavMeshRuntimeBaker (the streamer builds its NavMesh with them).
+        UnityEngine.AI.NavMeshBuildSettings NavSettings()
+        {
+            var st = UnityEngine.AI.NavMesh.GetSettingsByID(0);
+            st.agentRadius = baker != null ? baker.agentRadius : 0.35f;
+            st.agentHeight = baker != null ? baker.agentHeight : 1.9f;
+            st.agentSlope = baker != null ? baker.maxSlope : 40f;
+            st.agentClimb = baker != null ? baker.stepHeight : 0.35f;
+            // 0.2 m voxels instead of the default radius/3 (~0.12 m): about a third of the work per rebuild. The finer
+            // default stalled the main thread ~200 ms every time the streamed NavMesh moved with you.
+            st.overrideVoxelSize = true; st.voxelSize = 0.2f;
+            return st;
         }
 
         static void PointLight(Transform parent, string name, Vector3 pos, Color col, float intensity, float range)
@@ -570,11 +719,7 @@ namespace DontSayHello
                 if (SeedWarning != null) GUI.Label(new Rect(0, Screen.height - 74f * u, Screen.width, 30f * u), SeedWarning, MenuGUI.Small);
                 return;
             }
-            int dots = (int)(Time.unscaledTime * 2f) % 4;
-            GUI.Label(new Rect(0, Screen.height * 0.45f, Screen.width, Screen.height * 0.06f), status + new string('.', dots), style);
-            var small = new GUIStyle(style) { fontSize = Mathf.Max(12, Screen.height / 50), normal = { textColor = new Color(0.45f, 0.45f, 0.45f) } };
-            GUI.Label(new Rect(0, Screen.height * 0.52f, Screen.width, Screen.height * 0.05f), $"Seed {SeedLabel}", small);
-            if (SeedWarning != null) GUI.Label(new Rect(0, Screen.height * 0.57f, Screen.width, Screen.height * 0.05f), SeedWarning, small);
+            LoadingScreen.Draw(status, LoadProgress, waitKey, $"Seed {SeedLabel}", SeedWarning);
         }
     }
 }
