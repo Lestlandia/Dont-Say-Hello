@@ -106,7 +106,28 @@ namespace DontSayHello
             catch { }
         }
 
-        // ---- "Keep these settings?": a resolution / mode change reverts by itself after 10 s unless confirmed
+        // ---- Resolution / display mode: picked with the arrows first (nothing changes yet), then Apply. Only Apply changes
+        // the screen and asks "Keep these settings?" once (reverts by itself after 10 s unless confirmed). Asking after
+        // every single arrow step made stepping through the resolutions a chore.
+        static int selW, selH; static Mode selMode; static bool selOpen;
+        /// Start picking from the settings in use (opening the Display page, after Apply / Keep / Revert).
+        public static void BeginEdit() { selW = Width; selH = Height; selMode = DisplayMode; selOpen = true; }
+        static void EnsureSel() { if (!selOpen) BeginEdit(); }
+        public static Mode SelectedMode { get { EnsureSel(); return selMode; } }
+        public static Vector2Int SelectedSize { get { EnsureSel(); return selW > 0 && selH > 0 ? new Vector2Int(selW, selH) : Native; } }
+        /// Does the resolution setting do anything in the picked mode?
+        public static bool SelectedResolutionApplies => SelectedMode == Mode.Windowed || (SelectedMode == Mode.Fullscreen && Application.platform == RuntimePlatform.WindowsPlayer);
+        /// The picked resolution / mode differ from the ones in use.
+        public static bool HasUnapplied { get { EnsureSel(); return selMode != DisplayMode || (SelectedResolutionApplies && SelectedSize != Current); } }
+        /// Apply the picked resolution / mode: changes the screen, then "Keep these settings?".
+        public static void ApplySelected()
+        {
+            if (!HasUnapplied) return;
+            BeginChange();
+            DisplayMode = selMode;
+            if (SelectedResolutionApplies) { Width = selW; Height = selH; }
+            ApplyScreen();   // saved when kept
+        }
         static int bw, bh; static Mode bmode;
         public static bool Pending { get; private set; }
         public static float RevertAt { get; private set; }
@@ -115,25 +136,32 @@ namespace DontSayHello
             if (!Pending) { bw = Width; bh = Height; bmode = DisplayMode; }
             Pending = true; RevertAt = Time.unscaledTime + 10f;
         }
-        public static void Keep() { Pending = false; Save(); }
+        public static void Keep() { Pending = false; Save(); BeginEdit(); }
         public static void Revert()
         {
             Pending = false;
             Width = bw; Height = bh; DisplayMode = bmode;
-            ApplyScreen(); Save();
+            ApplyScreen(); Save(); BeginEdit();
         }
 
+        /// Picked from the resolution list: applies at once (with the picked display mode), then "Keep these settings?".
+        public static void PickResolution(Vector2Int v)
+        {
+            EnsureSel();
+            if (v == Native) { selW = selH = 0; } else { selW = v.x; selH = v.y; }
+            ApplySelected();
+        }
+
+        /// Arrows on Resolution / Display: only pick (see ApplySelected).
         public static void StepResolution(int d)
         {
-            if (!ResolutionApplies) return;
-            BeginChange();
-            var list = Sizes; int i = list.IndexOf(Current); if (i < 0) i = list.Count - 1;
+            if (!SelectedResolutionApplies) return;
+            var list = Sizes; int i = list.IndexOf(SelectedSize); if (i < 0) i = list.Count - 1;
             i = Mathf.Clamp(i + d, 0, list.Count - 1);
             var v = list[i];
-            if (v == Native) { Width = Height = 0; } else { Width = v.x; Height = v.y; }
-            ApplyScreen();   // saved when kept
+            if (v == Native) { selW = selH = 0; } else { selW = v.x; selH = v.y; }
         }
-        public static void StepMode(int d) { BeginChange(); DisplayMode = (Mode)(((int)DisplayMode + d + 3) % 3); ApplyScreen(); }
+        public static void StepMode(int d) { EnsureSel(); selMode = (Mode)(((int)selMode + d + 3) % 3); }
         public static void ToggleVSync() { VSync = !VSync; ApplyFrameRate(); Save(); }
         public static void ToggleFps() { ShowFps = !ShowFps; Save(); }
         public static void StepCap(int d) { Cap = (Cap + d + Caps.Length) % Caps.Length; ApplyFrameRate(); Save(); }
