@@ -121,3 +121,5 @@ Assets/_Game/Scenes/City_*.unity*
 !Assets/_Game/Scenes/City_Seeded.unity*
 Assets/_Game/Maps/Generated/
 Builds/
+/AudioDrafts/
+/winx64/
